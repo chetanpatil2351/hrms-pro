@@ -3,6 +3,9 @@ package com.hrmspro.modules.tenant;
 import com.hrmspro.common.context.TenantContext;
 import com.hrmspro.modules.auth.dto.RegisterRequest;
 import com.hrmspro.modules.auth.dto.UserProfileDto;
+import com.hrmspro.modules.auth.dto.LoginRequest;
+import com.hrmspro.modules.auth.dto.AuthResponse;
+import com.hrmspro.modules.auth.dto.RefreshTokenRequest;
 import com.hrmspro.modules.auth.service.AuthService;
 import com.hrmspro.modules.employee.EmployeeService;
 import com.hrmspro.modules.employee.dto.CreateEmployeeRequest;
@@ -18,6 +21,7 @@ import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.dao.DataAccessException;
+import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -76,7 +80,7 @@ class PostgresRlsAndOnboardingIntegrationTest {
     }
 
     @Test
-    @DisplayName("Flyway V1..V38, non-superuser hrms_app role, FREE_TRIAL seed, and FORCE RLS are active")
+    @DisplayName("Flyway V1..V39, non-superuser hrms_app role, FREE_TRIAL seed, and FORCE RLS are active")
     void flywayAndRoleAndRlsMetadataVerified() {
         Map<String, Object> roleInfo = jdbcTemplate.queryForMap(
                 "SELECT current_user AS usr, rolsuper, rolbypassrls FROM pg_roles WHERE rolname = current_user");
@@ -88,7 +92,7 @@ class PostgresRlsAndOnboardingIntegrationTest {
                 "SELECT COUNT(*) FROM flyway_schema_history WHERE success = true", Integer.class);
         Integer failedCount = jdbcTemplate.queryForObject(
                 "SELECT COUNT(*) FROM flyway_schema_history WHERE success = false", Integer.class);
-        assertThat(migrationCount).isGreaterThanOrEqualTo(38);
+        assertThat(migrationCount).isGreaterThanOrEqualTo(39);
         assertThat(failedCount).isEqualTo(0);
 
         Plan freeTrial = planRepository.findByCode("FREE_TRIAL").orElseThrow();
@@ -99,7 +103,7 @@ class PostgresRlsAndOnboardingIntegrationTest {
         List<Map<String, Object>> rlsTables = jdbcTemplate.queryForList(
                 "SELECT relname, relrowsecurity, relforcerowsecurity " +
                 "FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace " +
-                "WHERE n.nspname = 'public' AND relname IN ('subscriptions', 'employees', 'employee_documents', 'branches', 'departments', 'tenant_memberships', 'tenant_invitations')");
+                "WHERE n.nspname = 'public' AND relname IN ('subscriptions', 'employees', 'employee_documents', 'branches', 'departments', 'tenant_memberships', 'tenant_invitations', 'users', 'refresh_tokens')");
         assertThat(rlsTables).isNotEmpty();
         for (Map<String, Object> row : rlsTables) {
             assertThat(row.get("relrowsecurity"))
@@ -109,6 +113,21 @@ class PostgresRlsAndOnboardingIntegrationTest {
                     .as("FORCE RLS enabled on " + row.get("relname"))
                     .isEqualTo(true);
         }
+
+        List<String> hardenedPolicies = jdbcTemplate.queryForList(
+                "SELECT policyname FROM pg_policies WHERE schemaname = 'public' " +
+                "AND policyname IN ('tenant_isolation_policy_users', " +
+                "'rls_tenant_memberships_user_read', 'rls_tenant_invitations_token_lookup', " +
+                "'rls_refresh_tokens_scoped_read', 'rls_refresh_tokens_scoped_insert', " +
+                "'rls_refresh_tokens_scoped_update')",
+                String.class);
+        assertThat(hardenedPolicies).contains(
+                "tenant_isolation_policy_users",
+                "rls_tenant_memberships_user_read",
+                "rls_tenant_invitations_token_lookup",
+                "rls_refresh_tokens_scoped_read",
+                "rls_refresh_tokens_scoped_insert",
+                "rls_refresh_tokens_scoped_update");
     }
 
     @Test
@@ -149,11 +168,29 @@ class PostgresRlsAndOnboardingIntegrationTest {
                         .build()));
         assertThat(TenantContext.getTenantId()).isNull();
 
+        // The new user-scoped SELECT policy exposes only this user's own memberships
+        // before a tenant has been selected (login bootstrap).
+        newTx().executeWithoutResult(status -> {
+            jdbcTemplate.queryForObject("SELECT set_config('app.current_user_id', ?, true)",
+                    String.class, ownerA.getId().toString());
+            Integer ownMemberships = jdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM public.tenant_memberships WHERE user_id = ?",
+                    Integer.class, ownerA.getId());
+            assertThat(ownMemberships).isEqualTo(1);
+        });
+
         // 2. Default-deny without app.current_tenant_id
         newTx().executeWithoutResult(status -> {
             Integer visibleWithoutContext = jdbcTemplate.queryForObject(
                     "SELECT COUNT(*) FROM public.subscriptions", Integer.class);
             assertThat(visibleWithoutContext).isZero();
+
+            assertThat(jdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM public.users", Integer.class)).isZero();
+            assertThat(jdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM public.tenant_memberships", Integer.class)).isZero();
+            assertThat(jdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM public.refresh_tokens", Integer.class)).isZero();
 
             assertThrows(DataAccessException.class, () ->
                     jdbcTemplate.update(
@@ -229,7 +266,24 @@ class PostgresRlsAndOnboardingIntegrationTest {
             TenantContext.clear();
         }
 
-        // 6. Rollback test: deactivating FREE_TRIAL rolls back entire onboarding in PostgreSQL
+        // 6. Login and refresh-token rotation work without an Authorization bearer token.
+        AuthResponse initialAuth = authService.login(LoginRequest.builder()
+                .email(ownerA.getEmail())
+                .password("SecurePass123!")
+                .tenantId(tenantA.getId())
+                .build());
+        AuthResponse rotatedAuth = authService.refreshToken(RefreshTokenRequest.builder()
+                .refreshToken(initialAuth.getRefreshToken())
+                .build());
+        assertThat(rotatedAuth.getRefreshToken()).isNotEqualTo(initialAuth.getRefreshToken());
+
+        // Reusing the old token must persist family revocation across transactions.
+        assertThrows(BadCredentialsException.class, () -> authService.refreshToken(
+                RefreshTokenRequest.builder().refreshToken(initialAuth.getRefreshToken()).build()));
+        assertThrows(BadCredentialsException.class, () -> authService.refreshToken(
+                RefreshTokenRequest.builder().refreshToken(rotatedAuth.getRefreshToken()).build()));
+
+        // 7. Rollback test: deactivating FREE_TRIAL rolls back entire onboarding in PostgreSQL
         Plan freeTrial = planRepository.findByCode("FREE_TRIAL").orElseThrow();
         String rollbackSubdomain = "pg-rb-" + suffix;
         try {
