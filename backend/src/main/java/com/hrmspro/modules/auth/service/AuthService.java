@@ -200,18 +200,37 @@ public class AuthService {
 
         // The opaque refresh token is the bootstrap credential; no bearer JWT is required.
         rlsContextService.setRefreshTokenHash(tokenHash);
-        RefreshToken storedToken = refreshTokenRepository.findByTokenHash(tokenHash)
+        RefreshToken bootstrapToken = refreshTokenRepository.findByTokenHash(tokenHash)
                 .orElseThrow(() -> new BadCredentialsException("Invalid refresh token"));
 
-        UUID familyId = storedToken.getFamilyId();
-        rlsContextService.setUserId(storedToken.getUser().getId());
-        rlsContextService.setTenantId(storedToken.getTenantId());
+        UUID familyId = bootstrapToken.getFamilyId();
+        UUID tokenUserId = bootstrapToken.getUser().getId();
+        UUID tokenTenantId = bootstrapToken.getTenantId();
+        rlsContextService.setUserId(tokenUserId);
+        rlsContextService.setTenantId(tokenTenantId);
         rlsContextService.setRefreshFamilyId(familyId);
 
-        // Reuse Detection: If an already revoked token is used again, revoke the entire family immediately
+        // Serialize refresh rotations and tenant switches for this session family.
+        List<RefreshToken> lockedFamily = refreshTokenRepository.findByFamilyIdForUpdate(familyId);
+        RefreshToken storedToken = lockedFamily.stream()
+                .filter(token -> tokenHash.equals(token.getTokenHash()))
+                .findFirst()
+                .orElseThrow(() -> new BadCredentialsException("Invalid refresh token"));
+
+        for (RefreshToken token : lockedFamily) {
+            if (token.getUser() == null
+                    || !tokenUserId.equals(token.getUser().getId())
+                    || !Objects.equals(tokenTenantId, token.getTenantId())) {
+                throw new BadCredentialsException("Refresh-token family context is invalid");
+            }
+        }
+
+        // Reuse Detection: a revoked token replay revokes every token in its family.
         if (Boolean.TRUE.equals(storedToken.getRevoked())) {
             log.warn("Detected refresh token reuse attempt! Revoking entire family {}", familyId);
-            List<RefreshToken> familyTokens = refreshTokenRepository.findByFamilyId(familyId);
+            // Re-read under a fresh READ COMMITTED snapshot after acquiring the family
+            // locks, so a token inserted by a just-completed concurrent rotation is included.
+            List<RefreshToken> familyTokens = refreshTokenRepository.findByFamilyIdForUpdate(familyId);
             for (RefreshToken token : familyTokens) {
                 token.setRevoked(true);
                 token.setRevocationReason("REUSE_DETECTED");
