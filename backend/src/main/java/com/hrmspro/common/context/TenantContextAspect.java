@@ -12,6 +12,9 @@ import org.springframework.stereotype.Component;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.util.UUID;
+import com.hrmspro.config.security.UserPrincipal;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
 
 /**
  * Aspect that intercepts @Transactional service methods to bind TenantContext
@@ -31,10 +34,19 @@ import java.util.UUID;
 public class TenantContextAspect {
 
     private final EntityManager entityManager;
+    private final RlsContextService rlsContextService;
 
     @Around("@within(org.springframework.transaction.annotation.Transactional) || @annotation(org.springframework.transaction.annotation.Transactional)")
     public Object applyTenantContextToTransaction(ProceedingJoinPoint joinPoint) throws Throwable {
         UUID tenantId = TenantContext.getTenantId();
+
+        // Bind the authenticated global identity separately from tenant scope.
+        // This permits narrowly scoped self-membership and refresh-token bootstrap
+        // policies without opening cross-tenant membership access.
+        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
+        if (authentication != null && authentication.getPrincipal() instanceof UserPrincipal principal) {
+            rlsContextService.setUserId(principal.getUserId());
+        }
 
         // Transaction must already be active; otherwise tenant context cannot be bound.
         if (!TransactionSynchronizationManager.isActualTransactionActive()) {
