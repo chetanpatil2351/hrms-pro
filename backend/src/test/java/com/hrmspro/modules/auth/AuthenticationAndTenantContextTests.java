@@ -255,6 +255,11 @@ class AuthenticationAndTenantContextTests {
 
         assertThat(rotatedAuth.getRefreshToken()).isNotEqualTo(initialRefreshToken);
         assertThat(jwtService.validateToken(rotatedAuth.getAccessToken())).isTrue();
+        UUID originalFamilyId = UUID.fromString(jwtService.parseAndValidateClaims(initialAuth.getAccessToken())
+                .get("session_family_id", String.class));
+        UUID rotatedFamilyId = UUID.fromString(jwtService.parseAndValidateClaims(rotatedAuth.getAccessToken())
+                .get("session_family_id", String.class));
+        assertThat(rotatedFamilyId).isEqualTo(originalFamilyId);
 
         // 2. Replay Attack: Reusing initialRefreshToken must fail and revoke the entire family
         assertThrows(BadCredentialsException.class, () -> {
