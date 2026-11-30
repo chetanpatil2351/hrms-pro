@@ -1,6 +1,5 @@
 package com.hrmspro.common.context;
 
-import jakarta.persistence.EntityManager;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.aspectj.lang.ProceedingJoinPoint;
@@ -33,7 +32,6 @@ import org.springframework.security.core.context.SecurityContextHolder;
 @Order(Ordered.LOWEST_PRECEDENCE) // Ensure the transaction advice runs before this aspect
 public class TenantContextAspect {
 
-    private final EntityManager entityManager;
     private final RlsContextService rlsContextService;
 
     @Around("@within(org.springframework.transaction.annotation.Transactional) || @annotation(org.springframework.transaction.annotation.Transactional)")
@@ -55,9 +53,7 @@ public class TenantContextAspect {
 
         if (tenantId != null) {
             // Execute PostgreSQL transaction‑local tenant context setting. Any failure is fatal.
-            entityManager.createNativeQuery("SELECT set_config('app.current_tenant_id', :tenantId, true)")
-                    .setParameter("tenantId", tenantId.toString())
-                    .getSingleResult();
+            rlsContextService.setTenantId(tenantId);
             log.trace("Applied transaction‑local PostgreSQL tenant context: {}", tenantId);
         }
         // If tenantId is null we deliberately do NOT set anything – the RLS policy will
