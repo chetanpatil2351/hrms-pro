@@ -399,7 +399,7 @@ public class TenantService {
         return dto;
     }
 
-    @Transactional
+    @Transactional(noRollbackFor = IllegalStateException.class)
     public void acceptInvitation(UUID currentUserId, AcceptInvitationRequest request) {
         String tokenHash = JwtService.hashToken(request.getToken());
         rlsContextService.setInvitationTokenHash(tokenHash);
