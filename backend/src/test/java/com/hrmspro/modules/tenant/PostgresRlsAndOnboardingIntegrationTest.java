@@ -67,6 +67,9 @@ class PostgresRlsAndOnboardingIntegrationTest {
     private TenantRepository tenantRepository;
 
     @Autowired
+    private RoleRepository roleRepository;
+
+    @Autowired
     private EmployeeService employeeService;
 
     @Autowired
