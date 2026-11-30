@@ -10,10 +10,14 @@ import com.hrmspro.modules.auth.service.AuthService;
 import com.hrmspro.modules.employee.EmployeeService;
 import com.hrmspro.modules.employee.dto.CreateEmployeeRequest;
 import com.hrmspro.modules.employee.dto.EmployeeResponseDto;
+import com.hrmspro.modules.rbac.Role;
 import com.hrmspro.modules.tenant.dto.CreateSubscriptionRequest;
 import com.hrmspro.modules.tenant.dto.CreateTenantRequest;
 import com.hrmspro.modules.tenant.dto.TenantResponseDto;
 import com.hrmspro.modules.tenant.dto.UpdateSubscriptionRequest;
+import com.hrmspro.modules.tenant.dto.InviteMemberRequest;
+import com.hrmspro.modules.tenant.dto.InvitationResponseDto;
+import com.hrmspro.modules.tenant.dto.AcceptInvitationRequest;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -266,7 +270,40 @@ class PostgresRlsAndOnboardingIntegrationTest {
             TenantContext.clear();
         }
 
-        // 6. Login and refresh-token rotation work without an Authorization bearer token.
+        // 6. Invitation lookup can bootstrap a member before they have tenant access.
+        UserProfileDto invitee = authService.register(RegisterRequest.builder()
+                .email("pg.invitee." + suffix + "@example.com")
+                .password("SecurePass123!")
+                .firstName("Invitee")
+                .lastName("TenantA")
+                .build());
+        Role employeeRole = roleRepository.findByNameAndTenantIdIsNull("EMPLOYEE").orElseThrow();
+        TenantContext.setTenantId(tenantA.getId());
+        InvitationResponseDto invitation;
+        try {
+            invitation = tenantService.inviteMember(
+                    tenantA.getId(),
+                    ownerA.getId(),
+                    InviteMemberRequest.builder()
+                            .email(invitee.getEmail())
+                            .roleId(employeeRole.getId())
+                            .build());
+        } finally {
+            TenantContext.clear();
+        }
+        tenantService.acceptInvitation(invitee.getId(), AcceptInvitationRequest.builder()
+                .token(invitation.getRawToken())
+                .build());
+        Integer acceptedMembershipCount = newTx().execute(status -> {
+            jdbcTemplate.queryForObject("SELECT set_config('app.current_tenant_id', ?, true)",
+                    String.class, tenantA.getId().toString());
+            return jdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM public.tenant_memberships WHERE user_id = ? AND tenant_id = ? AND status = 'ACTIVE'",
+                    Integer.class, invitee.getId(), tenantA.getId());
+        });
+        assertThat(acceptedMembershipCount).isEqualTo(1);
+
+        // 7. Login and refresh-token rotation work without an Authorization bearer token.
         AuthResponse initialAuth = authService.login(LoginRequest.builder()
                 .email(ownerA.getEmail())
                 .password("SecurePass123!")
@@ -283,7 +320,7 @@ class PostgresRlsAndOnboardingIntegrationTest {
         assertThrows(BadCredentialsException.class, () -> authService.refreshToken(
                 RefreshTokenRequest.builder().refreshToken(rotatedAuth.getRefreshToken()).build()));
 
-        // 7. Rollback test: deactivating FREE_TRIAL rolls back entire onboarding in PostgreSQL
+        // 8. Rollback test: deactivating FREE_TRIAL rolls back entire onboarding in PostgreSQL
         Plan freeTrial = planRepository.findByCode("FREE_TRIAL").orElseThrow();
         String rollbackSubdomain = "pg-rb-" + suffix;
         try {
