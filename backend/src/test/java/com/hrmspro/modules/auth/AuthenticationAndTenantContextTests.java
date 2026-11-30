@@ -260,4 +260,68 @@ class AuthenticationAndTenantContextTests {
             authService.switchTenant(user.getId(), tenant1.getId());
         });
     }
+    @Test
+    @DisplayName("Refresh rejects a suspended tenant membership")
+    void testRefreshRejectsSuspendedMembership() {
+        UserProfileDto profile = authService.register(RegisterRequest.builder()
+                .email("suspended.refresh@example.com")
+                .password("Pass12345!")
+                .firstName("Suspended")
+                .lastName("Refresh")
+                .build());
+        AppUser user = userRepository.findById(profile.getId()).orElseThrow();
+
+        TenantMembership membership = TenantMembership.builder()
+                .user(user)
+                .status("ACTIVE")
+                .roles(Set.of(employeeRole))
+                .build();
+        membership.setTenantId(tenant1.getId());
+        membership = membershipRepository.save(membership);
+
+        AuthResponse login = authService.login(LoginRequest.builder()
+                .email("suspended.refresh@example.com")
+                .password("Pass12345!")
+                .tenantId(tenant1.getId())
+                .build());
+
+        membership.setStatus("SUSPENDED");
+        membershipRepository.save(membership);
+
+        assertThrows(BadCredentialsException.class, () -> authService.refreshToken(
+                RefreshTokenRequest.builder().refreshToken(login.getRefreshToken()).build()));
+    }
+
+    @Test
+    @DisplayName("Refresh rejects an inactive tenant")
+    void testRefreshRejectsInactiveTenant() {
+        authService.register(RegisterRequest.builder()
+                .email("inactive.tenant@example.com")
+                .password("Pass12345!")
+                .firstName("Inactive")
+                .lastName("Tenant")
+                .build());
+
+        AppUser user = userRepository.findByEmail("inactive.tenant@example.com").orElseThrow();
+        TenantMembership membership = TenantMembership.builder()
+                .user(user)
+                .status("ACTIVE")
+                .roles(Set.of(employeeRole))
+                .build();
+        membership.setTenantId(tenant1.getId());
+        membershipRepository.save(membership);
+
+        AuthResponse login = authService.login(LoginRequest.builder()
+                .email("inactive.tenant@example.com")
+                .password("Pass12345!")
+                .tenantId(tenant1.getId())
+                .build());
+
+        tenant1.setIsActive(false);
+        tenantRepository.save(tenant1);
+
+        assertThrows(BadCredentialsException.class, () -> authService.refreshToken(
+                RefreshTokenRequest.builder().refreshToken(login.getRefreshToken()).build()));
+    }
+
 }
