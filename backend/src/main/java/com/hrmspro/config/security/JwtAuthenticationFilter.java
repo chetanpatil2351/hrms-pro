@@ -55,6 +55,12 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                     membershipId = UUID.fromString(membershipIdStr);
                 }
 
+                UUID refreshFamilyId = null;
+                String refreshFamilyIdStr = claims.get("session_family_id", String.class);
+                if (StringUtils.hasText(refreshFamilyIdStr)) {
+                    refreshFamilyId = UUID.fromString(refreshFamilyIdStr);
+                }
+
                 @SuppressWarnings("unchecked")
                 List<String> roles = (List<String>) claims.get("roles", List.class);
                 List<SimpleGrantedAuthority> authorities = new java.util.ArrayList<>();
@@ -77,6 +83,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                         .email(claims.get("email", String.class))
                         .tenantId(tenantId)
                         .membershipId(membershipId)
+                        .refreshFamilyId(refreshFamilyId)
                         .authorities(authorities)
                         .active(true)
                         .build();
