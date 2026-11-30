@@ -40,6 +40,17 @@ public class JwtService {
     }
 
     public String generateAccessToken(UUID userId, UUID tenantId, UUID membershipId, List<String> roles, List<String> permissions) {
+        return generateAccessToken(userId, tenantId, membershipId, roles, permissions, null);
+    }
+
+    public String generateAccessToken(
+            UUID userId,
+            UUID tenantId,
+            UUID membershipId,
+            List<String> roles,
+            List<String> permissions,
+            UUID refreshFamilyId
+    ) {
         Instant now = Instant.now();
         Instant expiry = now.plusMillis(accessTokenExpirationMs);
 
@@ -59,6 +70,9 @@ public class JwtService {
         }
         if (membershipId != null) {
             builder.claim("membership_id", membershipId.toString());
+        }
+        if (refreshFamilyId != null) {
+            builder.claim("session_family_id", refreshFamilyId.toString());
         }
 
         return builder.signWith(key).compact();
