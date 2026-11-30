@@ -58,7 +58,11 @@ public class AuthController {
             @AuthenticationPrincipal UserPrincipal principal,
             @Valid @RequestBody SwitchTenantRequest request
     ) {
-        AuthResponse response = authService.switchTenant(principal.getUserId(), request.getTenantId());
+        AuthResponse response = authService.switchTenant(
+                principal.getUserId(),
+                request.getTenantId(),
+                principal.getTenantId(),
+                principal.getRefreshFamilyId());
         return ResponseEntity.ok(ApiResponse.success(response, "Switched tenant successfully"));
     }
 
