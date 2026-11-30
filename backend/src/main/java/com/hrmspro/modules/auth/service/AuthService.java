@@ -370,7 +370,7 @@ public class AuthService {
         rlsContextService.setTenantId(previousTenantId);
         rlsContextService.setRefreshFamilyId(previousFamilyId);
 
-        List<RefreshToken> previousFamily = refreshTokenRepository.findByFamilyId(previousFamilyId);
+        List<RefreshToken> previousFamily = refreshTokenRepository.findByFamilyIdForUpdate(previousFamilyId);
         if (previousFamily.isEmpty()) {
             throw new BadCredentialsException("Current session is no longer available. Please log in again.");
         }
