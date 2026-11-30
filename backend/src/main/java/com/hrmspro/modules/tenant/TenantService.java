@@ -83,7 +83,8 @@ public class TenantService {
         TenantContext.setTenantId(tenant.getId());
         rlsContextService.setTenantId(tenant.getId());
 
-        // 2. Fetch or create COMPANY_ADMIN system role
+        try {
+            // 2. Fetch or create COMPANY_ADMIN system role
         Role companyAdminRole = roleRepository.findByNameAndTenantIdIsNull("COMPANY_ADMIN")
                 .orElseGet(() -> roleRepository.save(Role.builder()
                         .name("COMPANY_ADMIN")
@@ -120,14 +121,16 @@ public class TenantService {
 
         log.info("Tenant created successfully: {} (ID: {}) by user {}", tenant.getName(), tenant.getId(), creator.getEmail());
 
-        if (previousTenantId != null) {
-            TenantContext.setTenantId(previousTenantId);
-            rlsContextService.setTenantId(previousTenantId);
-        } else {
-            TenantContext.clear();
-            rlsContextService.setTenantId(null);
+            return mapToTenantResponse(tenant, 1L);
+        } finally {
+            if (previousTenantId != null) {
+                TenantContext.setTenantId(previousTenantId);
+                rlsContextService.setTenantId(previousTenantId);
+            } else {
+                TenantContext.clear();
+                rlsContextService.setTenantId(null);
+            }
         }
-        return mapToTenantResponse(tenant, 1L);
     }
 
     @Transactional(readOnly = true)
@@ -417,8 +420,6 @@ public class TenantService {
         // Invitation acceptance is allowed to bootstrap a membership, but all subsequent
         // tenant-owned reads and writes are bound to the invitation's tenant.
         rlsContextService.setTenantId(invitation.getTenantId());
-        TenantContext.setTenantId(invitation.getTenantId());
-
         AppUser user = userRepository.findById(currentUserId)
                 .orElseThrow(() -> new ResourceNotFoundException("User not found"));
 
