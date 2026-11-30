@@ -397,6 +397,9 @@ public class AuthService {
             token.setRevocationReason("TENANT_SWITCHED");
         }
         refreshTokenRepository.saveAll(previousFamily);
+        // Flush while the previous tenant context is still active so PostgreSQL
+        // evaluates the UPDATE policy against the old tenant, not the new one.
+        refreshTokenRepository.flush();
 
         UUID newFamilyId = UUID.randomUUID();
         String rawRefreshToken = generateSecureToken();
