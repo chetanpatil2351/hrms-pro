@@ -122,7 +122,7 @@ public class AuthService {
             activeMembership = memberships.stream()
                     .filter(m -> "ACTIVE".equalsIgnoreCase(m.getStatus()))
                     .findFirst()
-                    .orElse(null);
+                    .orElseThrow(() -> new BadCredentialsException("No active company membership is available"));
         }
 
         UUID activeTenantId = activeMembership != null ? activeMembership.getTenantId() : null;
