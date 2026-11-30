@@ -162,8 +162,6 @@ public class AuthService {
 
         rlsContextService.setUserId(user.getId());
         rlsContextService.setTenantId(activeTenantId);
-        rlsContextService.setUserId(user.getId());
-        rlsContextService.setTenantId(targetTenantId);
         refreshTokenRepository.save(refreshTokenEntity);
 
         return AuthResponse.builder()
@@ -349,6 +347,8 @@ public class AuthService {
                 .revoked(false)
                 .build();
 
+        rlsContextService.setUserId(user.getId());
+        rlsContextService.setTenantId(targetTenantId);
         refreshTokenRepository.save(refreshTokenEntity);
 
         return AuthResponse.builder()
