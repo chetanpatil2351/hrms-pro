@@ -324,4 +324,33 @@ class AuthenticationAndTenantContextTests {
                 RefreshTokenRequest.builder().refreshToken(login.getRefreshToken()).build()));
     }
 
+    @Test
+    @DisplayName("Login rejects an inactive tenant even when membership is active")
+    void testLoginRejectsInactiveTenant() {
+        authService.register(RegisterRequest.builder()
+                .email("inactive.login@example.com")
+                .password("Pass12345!")
+                .firstName("Inactive")
+                .lastName("Login")
+                .build());
+        AppUser user = userRepository.findByEmail("inactive.login@example.com").orElseThrow();
+
+        TenantMembership membership = TenantMembership.builder()
+                .user(user)
+                .status("ACTIVE")
+                .roles(Set.of(employeeRole))
+                .build();
+        membership.setTenantId(tenant1.getId());
+        membershipRepository.save(membership);
+
+        tenant1.setIsActive(false);
+        tenantRepository.save(tenant1);
+
+        assertThrows(BadCredentialsException.class, () -> authService.login(LoginRequest.builder()
+                .email("inactive.login@example.com")
+                .password("Pass12345!")
+                .tenantId(tenant1.getId())
+                .build()));
+    }
+
 }
