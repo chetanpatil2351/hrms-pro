@@ -1,6 +1,7 @@
 package com.hrmspro.modules.tenant;
 
 import com.hrmspro.common.context.TenantContext;
+import com.hrmspro.common.context.RlsContextService;
 import com.hrmspro.common.exception.ResourceNotFoundException;
 import com.hrmspro.config.security.JwtService;
 import com.hrmspro.modules.rbac.Role;
@@ -34,6 +35,7 @@ public class TenantService {
     private final AppUserRepository userRepository;
     private final RoleRepository roleRepository;
     private final SubscriptionService subscriptionService;
+    private final RlsContextService rlsContextService;
 
     private final SecureRandom secureRandom = new SecureRandom();
 
@@ -76,6 +78,11 @@ public class TenantService {
 
         tenant = tenantRepository.save(tenant);
 
+        // Bootstrap tenant-owned rows under the newly-created tenant context.
+        UUID previousTenantId = TenantContext.getTenantId();
+        TenantContext.setTenantId(tenant.getId());
+        rlsContextService.setTenantId(tenant.getId());
+
         // 2. Fetch or create COMPANY_ADMIN system role
         Role companyAdminRole = roleRepository.findByNameAndTenantIdIsNull("COMPANY_ADMIN")
                 .orElseGet(() -> roleRepository.save(Role.builder()
@@ -108,21 +115,18 @@ public class TenantService {
         membership.setTenantId(tenant.getId());
         membershipRepository.save(membership);
 
-        // 5. Provision TRIAL subscription in the same onboarding transaction (bind TenantContext for RLS)
-        UUID previousTenantId = TenantContext.getTenantId();
-        try {
-            TenantContext.setTenantId(tenant.getId());
-            subscriptionService.provisionTrialSubscription(tenant.getId());
-        } finally {
-            if (previousTenantId != null) {
-                TenantContext.setTenantId(previousTenantId);
-            } else {
-                TenantContext.clear();
-            }
-        }
+        // 5. Provision TRIAL subscription in the same transaction.
+        subscriptionService.provisionTrialSubscription(tenant.getId());
 
         log.info("Tenant created successfully: {} (ID: {}) by user {}", tenant.getName(), tenant.getId(), creator.getEmail());
 
+        if (previousTenantId != null) {
+            TenantContext.setTenantId(previousTenantId);
+            rlsContextService.setTenantId(previousTenantId);
+        } else {
+            TenantContext.clear();
+            rlsContextService.setTenantId(null);
+        }
         return mapToTenantResponse(tenant, 1L);
     }
 
@@ -346,6 +350,9 @@ public class TenantService {
 
         Role role = roleRepository.findById(request.getRoleId())
                 .orElseThrow(() -> new ResourceNotFoundException("Role not found"));
+        if (role.getTenantId() != null && !role.getTenantId().equals(tenantId)) {
+            throw new AccessDeniedException("Cannot invite a member with a role owned by another company");
+        }
 
         // Guard: Prevent granting SUPER_ADMIN
         if ("SUPER_ADMIN".equalsIgnoreCase(role.getName())) {
@@ -392,6 +399,7 @@ public class TenantService {
     @Transactional
     public void acceptInvitation(UUID currentUserId, AcceptInvitationRequest request) {
         String tokenHash = JwtService.hashToken(request.getToken());
+        rlsContextService.setInvitationTokenHash(tokenHash);
 
         TenantInvitation invitation = invitationRepository.findByTokenHash(tokenHash)
                 .orElseThrow(() -> new IllegalArgumentException("Invalid invitation token"));
@@ -406,6 +414,11 @@ public class TenantService {
             throw new IllegalStateException("Invitation has expired");
         }
 
+        // Invitation acceptance is allowed to bootstrap a membership, but all subsequent
+        // tenant-owned reads and writes are bound to the invitation's tenant.
+        rlsContextService.setTenantId(invitation.getTenantId());
+        TenantContext.setTenantId(invitation.getTenantId());
+
         AppUser user = userRepository.findById(currentUserId)
                 .orElseThrow(() -> new ResourceNotFoundException("User not found"));
 
@@ -416,6 +429,14 @@ public class TenantService {
 
         Tenant tenant = tenantRepository.findById(invitation.getTenantId())
                 .orElseThrow(() -> new ResourceNotFoundException("Company not found"));
+        if (!Boolean.TRUE.equals(tenant.getIsActive())) {
+            throw new AccessDeniedException("Cannot accept an invitation for an inactive company");
+        }
+        Role invitedRole = invitation.getRole();
+        if ((invitedRole.getTenantId() != null && !invitedRole.getTenantId().equals(tenant.getId()))
+                || "SUPER_ADMIN".equalsIgnoreCase(invitedRole.getName())) {
+            throw new AccessDeniedException("Invitation contains a role that cannot be assigned to this company");
+        }
 
         // Re-check capacity limit
         long activeCount = membershipRepository.countByTenantIdAndStatus(tenant.getId(), "ACTIVE");
@@ -482,6 +503,9 @@ public class TenantService {
                 .orElseThrow(() -> new ResourceNotFoundException("Membership not found in this company"));
 
         List<Role> roles = roleRepository.findAllById(request.getRoleIds());
+        if (roles.size() != new HashSet<>(request.getRoleIds()).size()) {
+            throw new IllegalArgumentException("One or more requested roles do not exist");
+        }
         // Verify roles belong to this tenant or are system roles
         for (Role r : roles) {
             if (r.getTenantId() != null && !r.getTenantId().equals(tenantId)) {
