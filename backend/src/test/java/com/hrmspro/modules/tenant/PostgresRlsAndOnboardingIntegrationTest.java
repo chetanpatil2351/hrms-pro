@@ -11,6 +11,7 @@ import com.hrmspro.modules.employee.EmployeeService;
 import com.hrmspro.modules.employee.dto.CreateEmployeeRequest;
 import com.hrmspro.modules.employee.dto.EmployeeResponseDto;
 import com.hrmspro.modules.rbac.Role;
+import com.hrmspro.modules.rbac.RoleRepository;
 import com.hrmspro.modules.tenant.dto.CreateSubscriptionRequest;
 import com.hrmspro.modules.tenant.dto.CreateTenantRequest;
 import com.hrmspro.modules.tenant.dto.TenantResponseDto;
