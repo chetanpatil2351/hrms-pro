@@ -1,6 +1,7 @@
 package com.hrmspro.modules.auth.service;
 
 import com.hrmspro.config.security.JwtService;
+import com.hrmspro.common.context.RlsContextService;
 import com.hrmspro.modules.auth.service.LoginAttemptService;
 import com.hrmspro.modules.rbac.Permission;
 import com.hrmspro.modules.rbac.Role;
@@ -44,6 +45,7 @@ public class AuthService {
     private final PasswordEncoder passwordEncoder;
     private final JwtService jwtService;
     private final LoginAttemptService loginAttemptService;
+    private final RlsContextService rlsContextService;
 
     @Value("${app.jwt.refresh-token-expiration-ms:604800000}") // 7 days default
     private long refreshTokenExpirationMs;
@@ -106,6 +108,8 @@ public class AuthService {
             throw new BadCredentialsException("Account is disabled");
         }
 
+        // Login has no JWT tenant context yet. Allow only this authenticated user's memberships.
+        rlsContextService.setUserId(user.getId());
         List<TenantMembership> memberships = membershipRepository.findByUserId(user.getId());
 
         TenantMembership activeMembership = null;
@@ -135,6 +139,7 @@ public class AuthService {
                     .orElse(null);
         }
 
+        rlsContextService.setTenantId(activeTenantId);
         List<String> permissionCodes = extractPermissionCodes(activeMembership);
         String accessToken = jwtService.generateAccessToken(user.getId(), activeTenantId, activeMembershipId, roleNames, permissionCodes);
 
@@ -155,6 +160,8 @@ public class AuthService {
                 .revoked(false)
                 .build();
 
+        rlsContextService.setUserId(user.getId());
+        rlsContextService.setTenantId(activeTenantId);
         refreshTokenRepository.save(refreshTokenEntity);
 
         return AuthResponse.builder()
@@ -180,10 +187,15 @@ public class AuthService {
     public AuthResponse refreshToken(RefreshTokenRequest request) {
         String tokenHash = JwtService.hashToken(request.getRefreshToken());
 
+        // The opaque refresh token is the bootstrap credential; no bearer JWT is required.
+        rlsContextService.setRefreshTokenHash(tokenHash);
         RefreshToken storedToken = refreshTokenRepository.findByTokenHash(tokenHash)
                 .orElseThrow(() -> new BadCredentialsException("Invalid refresh token"));
 
         UUID familyId = storedToken.getFamilyId();
+        rlsContextService.setUserId(storedToken.getUser().getId());
+        rlsContextService.setTenantId(storedToken.getTenantId());
+        rlsContextService.setRefreshFamilyId(familyId);
 
         // Reuse Detection: If an already revoked token is used again, revoke the entire family immediately
         if (Boolean.TRUE.equals(storedToken.getRevoked())) {
@@ -209,6 +221,18 @@ public class AuthService {
             throw new BadCredentialsException("User account is inactive");
         }
 
+        TenantMembership currentMembership = storedToken.getMembership();
+        if (currentMembership != null && !"ACTIVE".equalsIgnoreCase(currentMembership.getStatus())) {
+            throw new BadCredentialsException("Tenant membership is not active");
+        }
+        if (storedToken.getTenantId() != null) {
+            Tenant currentTenant = tenantRepository.findById(storedToken.getTenantId())
+                    .orElseThrow(() -> new BadCredentialsException("Tenant is unavailable"));
+            if (!Boolean.TRUE.equals(currentTenant.getIsActive())) {
+                throw new BadCredentialsException("Tenant is inactive");
+            }
+        }
+
         // Rotate token
         String newRawToken = generateSecureToken();
         String newTokenHash = JwtService.hashToken(newRawToken);
@@ -228,6 +252,8 @@ public class AuthService {
                 .revoked(false)
                 .build();
 
+        rlsContextService.setUserId(user.getId());
+        rlsContextService.setTenantId(storedToken.getTenantId());
         refreshTokenRepository.save(newRefreshToken);
 
         // Generate new access token
@@ -272,7 +298,10 @@ public class AuthService {
     public void logout(RefreshTokenRequest request) {
         if (request != null && request.getRefreshToken() != null) {
             String tokenHash = JwtService.hashToken(request.getRefreshToken());
+            rlsContextService.setRefreshTokenHash(tokenHash);
             refreshTokenRepository.findByTokenHash(tokenHash).ifPresent(token -> {
+                rlsContextService.setUserId(token.getUser().getId());
+                rlsContextService.setTenantId(token.getTenantId());
                 token.setRevoked(true);
                 token.setRevocationReason("LOGOUT");
                 refreshTokenRepository.save(token);
@@ -296,6 +325,9 @@ public class AuthService {
 
         Tenant tenant = tenantRepository.findById(targetTenantId)
                 .orElseThrow(() -> new IllegalArgumentException("Tenant not found"));
+        if (!Boolean.TRUE.equals(tenant.getIsActive())) {
+            throw new BadCredentialsException("Target company is inactive");
+        }
 
         List<String> permissionCodes = extractPermissionCodes(targetMembership);
         String accessToken = jwtService.generateAccessToken(user.getId(), targetTenantId, targetMembership.getId(), roleNames, permissionCodes);
