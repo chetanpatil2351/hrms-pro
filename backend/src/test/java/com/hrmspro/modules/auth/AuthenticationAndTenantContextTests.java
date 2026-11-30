@@ -259,6 +259,10 @@ class AuthenticationAndTenantContextTests {
         assertThrows(BadCredentialsException.class, () -> {
             authService.switchTenant(user.getId(), tenant1.getId());
         });
+        assertThrows(BadCredentialsException.class, () -> authService.login(LoginRequest.builder()
+                .email("suspended@example.com")
+                .password("Pass12345!")
+                .build()));
     }
     @Test
     @DisplayName("Refresh rejects a suspended tenant membership")
