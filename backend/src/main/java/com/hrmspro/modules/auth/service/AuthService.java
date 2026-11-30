@@ -162,6 +162,8 @@ public class AuthService {
 
         rlsContextService.setUserId(user.getId());
         rlsContextService.setTenantId(activeTenantId);
+        rlsContextService.setUserId(user.getId());
+        rlsContextService.setTenantId(targetTenantId);
         refreshTokenRepository.save(refreshTokenEntity);
 
         return AuthResponse.builder()
@@ -183,7 +185,7 @@ public class AuthService {
                 .build();
     }
 
-    @Transactional
+    @Transactional(noRollbackFor = BadCredentialsException.class)
     public AuthResponse refreshToken(RefreshTokenRequest request) {
         String tokenHash = JwtService.hashToken(request.getRefreshToken());
 
