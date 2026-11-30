@@ -335,6 +335,9 @@ class AuthenticationAndTenantContextTests {
                 .isNotEmpty()
                 .allMatch(token -> !Boolean.TRUE.equals(token.getRevoked()));
 
+        assertThrows(BadCredentialsException.class, () -> authService.switchTenant(
+                user.getId(), tenant2.getId(), tenant1.getId(), currentFamilyId));
+
         UUID newFamilyId = UUID.fromString(jwtService.parseAndValidateClaims(switchedResponse.getAccessToken())
                 .get("session_family_id", String.class));
         assertThat(refreshTokenRepository.findByFamilyId(newFamilyId))
