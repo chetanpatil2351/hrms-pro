@@ -57,10 +57,20 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
                 @SuppressWarnings("unchecked")
                 List<String> roles = (List<String>) claims.get("roles", List.class);
-                List<SimpleGrantedAuthority> authorities = roles == null ? Collections.emptyList() :
-                        roles.stream()
-                                .map(r -> new SimpleGrantedAuthority("ROLE_" + r))
-                                .collect(Collectors.toList());
+                List<SimpleGrantedAuthority> authorities = new java.util.ArrayList<>();
+                if (roles != null) {
+                    roles.stream()
+                            .map(r -> new SimpleGrantedAuthority("ROLE_" + r))
+                            .forEach(authorities::add);
+                }
+
+                @SuppressWarnings("unchecked")
+                List<String> permissions = (List<String>) claims.get("permissions", List.class);
+                if (permissions != null) {
+                    permissions.stream()
+                            .map(SimpleGrantedAuthority::new)
+                            .forEach(authorities::add);
+                }
 
                 UserPrincipal principal = UserPrincipal.builder()
                         .userId(userId)

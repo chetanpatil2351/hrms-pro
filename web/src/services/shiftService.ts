@@ -153,3 +153,106 @@ export async function cancelShiftAssignment(id: string, reason: string) {
     }
   );
 }
+
+// ==========================================
+// Shift Change Requests & Rosters
+// ==========================================
+
+export interface ShiftChangeRequestCreateDto {
+  requestedShiftId: string;
+  requestedEffectiveDate: string;
+  requestedEffectiveEnd?: string;
+  reason: string;
+}
+
+export interface ShiftChangeRequestDto {
+  id: string;
+  employeeId: string;
+  employeeName?: string;
+  currentAssignmentId?: string;
+  currentShiftName?: string;
+  requestedShiftId: string;
+  requestedShiftName?: string;
+  requestedEffectiveDate: string;
+  requestedEffectiveEnd?: string;
+  reason?: string;
+  status: string;
+  reviewerRemarks?: string;
+  reviewedAt?: string;
+  createdAt?: string;
+}
+
+export interface RosterResponse {
+  id: string;
+  employeeId: string;
+  employeeName?: string;
+  employeeCode?: string;
+  branchId?: string;
+  branchName?: string;
+  shiftTemplateId: string;
+  shiftName?: string;
+  shiftCode?: string;
+  rosterDate: string;
+  status: string;
+  isWeeklyOff?: boolean;
+}
+
+export async function submitShiftChangeRequest(data: ShiftChangeRequestCreateDto) {
+  return apiRequest<ApiResponse<ShiftChangeRequestDto>>('/shifts/change-requests', {
+    method: 'POST',
+    body: JSON.stringify(data),
+  });
+}
+
+export async function getMyShiftChangeRequests() {
+  return apiRequest<ApiResponse<ShiftChangeRequestDto[]>>('/shifts/change-requests/my-requests');
+}
+
+export async function getPendingShiftChangeRequests(page = 0, size = 20) {
+  return apiRequest<ApiResponse<Page<ShiftChangeRequestDto>>>(
+    `/shifts/change-requests/pending?page=${page}&size=${size}`
+  );
+}
+
+export async function approveShiftChangeRequest(id: string, remarks?: string) {
+  return apiRequest<ApiResponse<ShiftChangeRequestDto>>(`/shifts/change-requests/${id}/approve`, {
+    method: 'POST',
+    body: JSON.stringify({ remarks: remarks || 'Approved' }),
+  });
+}
+
+export async function rejectShiftChangeRequest(id: string, remarks?: string) {
+  return apiRequest<ApiResponse<ShiftChangeRequestDto>>(`/shifts/change-requests/${id}/reject`, {
+    method: 'POST',
+    body: JSON.stringify({ remarks: remarks || 'Rejected' }),
+  });
+}
+
+export async function getRosters(from: string, to: string) {
+  return apiRequest<ApiResponse<RosterResponse[]>>(`/rosters?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`);
+}
+
+export async function getRostersForEmployee(employeeId: string, from: string, to: string) {
+  return apiRequest<ApiResponse<RosterResponse[]>>(
+    `/rosters/employee/${employeeId}?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`
+  );
+}
+
+export async function generateRoster(data: {
+  branchId?: string;
+  fromDate: string;
+  toDate: string;
+  overwriteDrafts?: boolean;
+}) {
+  return apiRequest<ApiResponse<Record<string, unknown>>>('/rosters/generate', {
+    method: 'POST',
+    body: JSON.stringify(data),
+  });
+}
+
+export async function publishRosters(fromDate: string, toDate: string) {
+  return apiRequest<ApiResponse<Record<string, unknown>>>(
+    `/rosters/publish?fromDate=${encodeURIComponent(fromDate)}&toDate=${encodeURIComponent(toDate)}`,
+    { method: 'POST' }
+  );
+}

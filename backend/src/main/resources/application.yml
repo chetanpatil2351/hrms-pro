@@ -11,7 +11,11 @@ spring:
 server:
   port: 8080
 
-app:
+security:
+  lockout:
+    maxAttempts: 5
+    durationMinutes: 15
+
   attendance:
     max-accuracy-meters: 100.0
     rapid-punch-threshold-seconds: 60

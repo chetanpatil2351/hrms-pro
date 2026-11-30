@@ -8,12 +8,12 @@ import com.hrmspro.modules.auth.service.AuthService;
 import com.hrmspro.modules.employee.EmployeeService;
 import com.hrmspro.modules.employee.dto.CreateEmployeeRequest;
 import com.hrmspro.modules.employee.dto.EmployeeResponseDto;
-import com.hrmspro.modules.employee.dto.EmployeeResponseDto.EmployeeRole;
+// import removed: EmployeeRole not present
 import com.hrmspro.modules.notifications.dto.CreateNotificationRequest;
 import com.hrmspro.modules.notifications.dto.NotificationResponseDto;
 import com.hrmspro.modules.notifications.dto.UnreadCountDto;
 import com.hrmspro.modules.notifications.event.NotificationEvent;
-import com.hrmspro.modules.notifications.service.NotificationService;
+import com.hrmspro.modules.notifications.NotificationService;
 import com.hrmspro.modules.tenant.TenantService;
 import com.hrmspro.modules.tenant.dto.BranchDto;
 import com.hrmspro.modules.tenant.dto.CreateTenantRequest;

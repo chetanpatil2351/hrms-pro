@@ -247,3 +247,28 @@ export async function downloadEmployeeDocument(id: string, documentId: string, f
 export async function getEmployeeHistory(id: string) {
   return apiRequest<ApiResponse<EmployeeAuditLog[]>>(`/employees/${id}/history`);
 }
+
+export interface UpdateMyProfileRequest {
+  personalEmail?: string;
+  phone?: string;
+  address?: string;
+  profilePhotoUrl?: string;
+  emergencyContactName?: string;
+  emergencyContactRelation?: string;
+  emergencyContactPhone?: string;
+}
+
+export async function getMyProfile() {
+  return apiRequest<ApiResponse<Employee>>('/employees/me');
+}
+
+export async function updateMyProfile(payload: UpdateMyProfileRequest) {
+  return apiRequest<ApiResponse<Employee>>('/employees/me', {
+    method: 'PATCH',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function getMyDocuments() {
+  return apiRequest<ApiResponse<EmployeeDocument[]>>('/employees/me/documents');
+}

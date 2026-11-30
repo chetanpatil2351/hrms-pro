@@ -7,6 +7,8 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -69,7 +71,7 @@ public class TenantController {
     // --- Branch Management ---
 
     @PostMapping("/branches")
-    @PreAuthorize("hasRole('COMPANY_ADMIN') or hasRole('HR_MANAGER')")
+    @PreAuthorize("hasAuthority('PERM_branch:create') or hasRole('COMPANY_ADMIN')")
     @Operation(summary = "Create a new branch in current company")
     public ResponseEntity<ApiResponse<BranchDto>> createBranch(
             @AuthenticationPrincipal UserPrincipal principal,
@@ -214,5 +216,50 @@ public class TenantController {
     ) {
         tenantService.updateMembershipStatus(principal.getTenantId(), membershipId, status);
         return ResponseEntity.ok(ApiResponse.success(null, "Membership status updated"));
+    }
+
+    @GetMapping("/members")
+    @PreAuthorize("hasAuthority('PERM_member:read') or hasRole('COMPANY_ADMIN') or hasRole('HR_MANAGER')")
+    @Operation(summary = "List all company members with pagination and assigned roles")
+    public ResponseEntity<ApiResponse<Page<MemberResponseDto>>> getMembers(
+            @AuthenticationPrincipal UserPrincipal principal,
+            Pageable pageable
+    ) {
+        Page<MemberResponseDto> response = tenantService.getMembers(principal.getTenantId(), pageable);
+        return ResponseEntity.ok(ApiResponse.success(response, "Company members retrieved"));
+    }
+
+    @PutMapping("/members/{membershipId}/roles")
+    @PreAuthorize("hasAuthority('PERM_role:assign') or hasRole('COMPANY_ADMIN')")
+    @Operation(summary = "Update assigned roles for a company member")
+    public ResponseEntity<ApiResponse<MemberResponseDto>> updateMemberRoles(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @PathVariable UUID membershipId,
+            @Valid @RequestBody UpdateMemberRolesRequest request
+    ) {
+        MemberResponseDto response = tenantService.updateMemberRoles(principal.getTenantId(), membershipId, request);
+        return ResponseEntity.ok(ApiResponse.success(response, "Member roles updated successfully"));
+    }
+
+    @GetMapping("/members/invitations")
+    @PreAuthorize("hasAuthority('PERM_member:read') or hasRole('COMPANY_ADMIN') or hasRole('HR_MANAGER')")
+    @Operation(summary = "List all member invitations for current company")
+    public ResponseEntity<ApiResponse<List<InvitationResponseDto>>> getInvitations(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @RequestParam(required = false) String status
+    ) {
+        List<InvitationResponseDto> response = tenantService.getInvitations(principal.getTenantId(), status);
+        return ResponseEntity.ok(ApiResponse.success(response, "Company invitations retrieved"));
+    }
+
+    @DeleteMapping("/members/invitations/{id}")
+    @PreAuthorize("hasAuthority('PERM_member:manage') or hasRole('COMPANY_ADMIN') or hasRole('HR_MANAGER')")
+    @Operation(summary = "Revoke a pending member invitation")
+    public ResponseEntity<ApiResponse<Void>> revokeInvitation(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @PathVariable UUID id
+    ) {
+        tenantService.revokeInvitation(principal.getTenantId(), id);
+        return ResponseEntity.ok(ApiResponse.success(null, "Invitation revoked successfully"));
     }
 }

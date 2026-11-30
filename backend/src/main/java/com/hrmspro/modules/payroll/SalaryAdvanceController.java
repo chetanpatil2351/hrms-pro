@@ -80,6 +80,19 @@ public class SalaryAdvanceController {
     // ------- HR/Admin endpoints (tenant scoped) -------
 
     /**
+     * Cancel a salary advance request (employee or HR/Admin). Only allowed for REQUESTED advances.
+     */
+    @PostMapping("/{id}/cancel")
+    @PreAuthorize("hasAuthority('EMPLOYEE') or hasAuthority('ADMIN') or hasAuthority('HR_MANAGER')")
+    public ResponseEntity<ApiResponse<SalaryAdvanceResponseDto>> cancelAdvance(
+            @PathVariable UUID id,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        SalaryAdvanceResponseDto cancelled = salaryAdvanceService.cancelAdvance(id, principal);
+        return ResponseEntity.ok(ApiResponse.success(cancelled, "Salary advance cancelled"));
+    }
+
+
+    /**
      * List all salary advances for the tenant (HR/Admin).
      */
     @GetMapping

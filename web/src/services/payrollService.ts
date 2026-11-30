@@ -1,4 +1,4 @@
-import { apiRequest } from './api';
+import { apiRequest, downloadFile } from './api';
 import type { ApiResponse } from './employeeService';
 
 // ==========================================
@@ -274,4 +274,44 @@ export const getEmployeeRevisions = async (employeeId: string) => {
   return apiRequest<ApiResponse<SalaryRevisionDto[]>>(
     `/payroll/revisions/employee/${employeeId}`
   );
+};
+
+// ==========================================
+// Payslip Services (PayslipController)
+// ==========================================
+
+export interface PayslipDto {
+  id: string;
+  employeeId: string;
+  employeeCode?: string;
+  employeeName?: string;
+  payrollPeriodId: string;
+  year: number;
+  month: number;
+  payslipNumber: string;
+  issueDate?: string;
+  grossSalary: number;
+  totalDeductions: number;
+  netSalary: number;
+  paymentStatus: string;
+  payslipDataJson?: string;
+}
+
+export const getMyPayslips = async () => {
+  return apiRequest<ApiResponse<PayslipDto[]>>('/payroll/payslips/my-payslips');
+};
+
+export const getEmployeePayslips = async (employeeId: string) => {
+  return apiRequest<ApiResponse<PayslipDto[]>>(`/payroll/payslips/employee/${employeeId}`);
+};
+
+export const getPayslipById = async (id: string) => {
+  return apiRequest<ApiResponse<PayslipDto>>(`/payroll/payslips/${id}`);
+};
+
+// Download payslip PDF for a specific employee and period
+export const downloadPayslip = async (employeeId: string, periodId: string, fallbackFileName: string): Promise<void> => {
+  // Reuse generic downloadFile utility
+  // The backend returns a PDF with appropriate content-disposition
+  return downloadFile(`/payroll/payslip/${employeeId}/${periodId}`, fallbackFileName);
 };

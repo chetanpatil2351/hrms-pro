@@ -7,6 +7,7 @@ import com.hrmspro.modules.tenant.TenantService;
 import com.hrmspro.modules.tenant.dto.BranchDto;
 import com.hrmspro.modules.tenant.dto.CreateTenantRequest;
 import com.hrmspro.modules.tenant.dto.TenantResponseDto;
+import com.hrmspro.modules.payroll.dto.PayrollPeriodDto;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -32,6 +33,9 @@ public class PayrollAllFailureSafetyTests {
 
     @Autowired
     private PayrollService payrollService;
+
+    @Autowired
+    private PayrollPeriodRepository periodRepository;
 
     private UUID adminUserId;
     private UUID tenantId;
@@ -100,9 +104,9 @@ public class PayrollAllFailureSafetyTests {
         // Retrieve the period, change status, and save via repository (using service private method is not possible).
         // Use reflection to access periodRepository.
         com.hrmspro.modules.payroll.PayrollPeriod periodEntity =
-                payrollService.periodRepository.findByIdAndTenantId(period.getId(), tenantId).orElseThrow();
+                periodRepository.findByIdAndTenantId(period.getId(), tenantId).orElseThrow();
         periodEntity.setStatus("APPROVED");
-        payrollService.periodRepository.save(periodEntity);
+        periodRepository.save(periodEntity);
 
         // Attempt to finalize – expect IllegalStateException because no employees were processed
         assertThrows(IllegalStateException.class, () -> payrollService.finalizePeriod(period.getId(), adminUserId));

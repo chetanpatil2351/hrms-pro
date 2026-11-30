@@ -1,5 +1,8 @@
 package com.hrmspro.modules.payroll.entity;
 
+import com.hrmspro.modules.payroll.PayrollRun;
+
+
 import com.hrmspro.common.base.BaseTenantEntity;
 import jakarta.persistence.*;
 import lombok.*;

@@ -12,7 +12,9 @@ import com.hrmspro.modules.payroll.dto.*;
 import com.hrmspro.modules.user.AppUser;
 import com.hrmspro.modules.user.AppUserRepository;
 import lombok.RequiredArgsConstructor;
+import lombok.SneakyThrows;
 import lombok.extern.slf4j.Slf4j;
+import com.hrmspro.modules.payroll.PayrollLineItem;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
@@ -31,7 +33,6 @@ import java.math.RoundingMode;
 import com.hrmspro.modules.payroll.entity.SalaryAdvance;
 import com.hrmspro.modules.payroll.entity.SalaryAdvanceStatus;
 import com.hrmspro.modules.payroll.entity.SalaryAdvanceRepayment;
-import com.hrmspro.modules.payroll.entity.PayrollLineItem;
 
 import java.util.stream.Collectors;
 
@@ -54,6 +55,8 @@ public class PayrollService {
     private final PayrollCalculationEngine calculationEngine;
     private final StatutoryRuleRepository statutoryRuleRepository;
     private final ObjectMapper objectMapper;
+    private final PayslipPdfService payslipPdfService;
+    private final com.hrmspro.modules.tenant.TenantRepository tenantRepository;
 
     private UUID getRequiredTenantId() {
         UUID tenantId = TenantContext.getTenantId();
@@ -105,8 +108,24 @@ public class PayrollService {
             if (installment == null) {
                 installment = advance.getOutstandingBalance();
             }
+            // Cap to outstanding balance
             if (advance.getOutstandingBalance().compareTo(installment) < 0) {
                 installment = advance.getOutstandingBalance();
+            }
+
+            // Ensure we do not deduct more than the employee's available net salary
+            BigDecimal availableNet = runEmp.getNetSalary();
+            // Skip if no net salary available
+            if (availableNet == null || availableNet.compareTo(java.math.BigDecimal.ZERO) <= 0) {
+                continue;
+            }
+            // Cap deduction to available net salary
+            if (availableNet.compareTo(installment) < 0) {
+                installment = availableNet;
+            }
+            // Skip if installment is zero after caps
+            if (installment.compareTo(java.math.BigDecimal.ZERO) <= 0) {
+                continue;
             }
 
             // Create payroll line item for the deduction
@@ -161,101 +180,7 @@ public class PayrollService {
 
     // =========================================================
     // STATUTORY RULES
-    // =========================================================
-    // SALARY ADVANCE REPAYMENT INTEGRATION
-    // =========================================================
 
-    /**
-     * Apply salary‑advance repayments for the given employee during a payroll run.
-     * This method is called inside {@link #calculatePayrollRun(UUID, UUID)} for each
-     * {@link PayrollRunEmployee}. It creates deduction line items, persists repayment
-     * records and updates the advance status and outstanding balance.
-     */
-    private void applySalaryAdvanceRepayments(PayrollRunEmployee runEmp,
-                                              PayrollRun run,
-                                              UUID tenantId) {
-        // Fetch eligible advances for the tenant
-        List<SalaryAdvance> eligibleAdvances = salaryAdvanceRepository.findEligibleForPayrollRecovery(tenantId);
-
-        // Payroll period end date determines when repayments start
-        LocalDate periodEnd = run.getPayrollPeriod().getEndDate();
-
-        for (SalaryAdvance advance : eligibleAdvances) {
-            // Only advances belonging to the current employee
-            if (!advance.getEmployee().getId().equals(runEmp.getEmployee().getId())) {
-                continue;
-            }
-            // Repayment must have started
-            if (advance.getRepaymentStartDate() == null ||
-                advance.getRepaymentStartDate().isAfter(periodEnd)) {
-                continue;
-            }
-            // Prevent duplicate deductions for the same payroll run
-            if (salaryAdvanceRepaymentRepository.existsByAdvance_IdAndPayrollRun_Id(
-                    advance.getId(), run.getId())) {
-                continue;
-            }
-
-            // Determine deduction amount – never exceed outstanding balance
-            BigDecimal installment = advance.getInstallmentAmount();
-            if (installment == null) {
-                installment = advance.getOutstandingBalance();
-            }
-            if (advance.getOutstandingBalance().compareTo(installment) < 0) {
-                installment = advance.getOutstandingBalance();
-            }
-
-            // Create payroll line item for the deduction
-            PayrollLineItem lineItem = PayrollLineItem.builder()
-                    .payrollRunEmployee(runEmp)
-                    .componentCode("SAL_ADV_DED")
-                    .componentName("Salary Advance Repayment")
-                    .type("DEDUCTION")
-                    .amount(installment)
-                    .build();
-            lineItem.setTenantId(tenantId);
-            lineItemRepository.save(lineItem);
-
-            // Update employee totals for the repayment deduction
-            runEmp.setTotalDeductions(runEmp.getTotalDeductions().add(installment));
-            runEmp.setNetSalary(runEmp.getNetSalary().subtract(installment));
-            // Persist the updated PayrollRunEmployee
-            runEmployeeRepository.save(runEmp);
-
-            // Create repayment record
-            int installmentNumber = salaryAdvanceRepaymentRepository
-                    .findByAdvance_IdAndTenantId(advance.getId(), tenantId)
-                    .size() + 1;
-
-            SalaryAdvanceRepayment repayment = SalaryAdvanceRepayment.builder()
-                    .advance(advance)
-                    .payrollRun(run)
-                    .amount(installment)
-                    .installmentNumber(installmentNumber)
-                    .deductionDate(LocalDate.now())
-                    .build();
-            repayment.setTenantId(tenantId);
-            salaryAdvanceRepaymentRepository.save(repayment);
-
-            // Update advance balance and status
-            advance.setOutstandingBalance(advance.getOutstandingBalance().subtract(installment));
-
-            if (advance.getStatus() == SalaryAdvanceStatus.APPROVED) {
-                advance.setStatus(SalaryAdvanceStatus.ACTIVE);
-            }
-
-            if (advance.getOutstandingBalance().compareTo(BigDecimal.ZERO) == 0) {
-                advance.setStatus(SalaryAdvanceStatus.FULLY_REPAID);
-            } else if (advance.getOutstandingBalance().compareTo(BigDecimal.ZERO) > 0
-                    && advance.getStatus() == SalaryAdvanceStatus.ACTIVE) {
-                advance.setStatus(SalaryAdvanceStatus.PARTIALLY_REPAID);
-            }
-
-            salaryAdvanceRepository.save(advance);
-        }
-    }
-
-    // =========================================================
 
     @Transactional
     public StatutoryRuleDto configureStatutoryRule(StatutoryRuleDto dto) {
@@ -300,197 +225,9 @@ public class PayrollService {
                 .collect(Collectors.toList());
     }
 
-    // =========================================================
-    // SALARY ADVANCE REPAYMENT INTEGRATION
-    // =========================================================
 
-    /**
-     * Apply salary‑advance repayments for the given employee during a payroll run.
-     * This method is called inside {@link #calculatePayrollRun(UUID, UUID)} for each
-     * {@link PayrollRunEmployee}. It creates deduction line items, persists repayment
-     * records and updates the advance status and outstanding balance.
-     */
-    private void applySalaryAdvanceRepayments(PayrollRunEmployee runEmp,
-                                              PayrollRun run,
-                                              UUID tenantId) {
-        // Fetch eligible advances for the tenant
-        List<SalaryAdvance> eligibleAdvances = salaryAdvanceRepository.findEligibleForPayrollRecovery(tenantId);
-
-        // Payroll period end date determines when repayments start
-        LocalDate periodEnd = run.getPayrollPeriod().getEndDate();
-
-        for (SalaryAdvance advance : eligibleAdvances) {
-            // Only advances belonging to the current employee
-            if (!advance.getEmployee().getId().equals(runEmp.getEmployee().getId())) {
-                continue;
-            }
-            // Repayment must have started
-            if (advance.getRepaymentStartDate() == null ||
-                advance.getRepaymentStartDate().isAfter(periodEnd)) {
-                continue;
-            }
-            // Prevent duplicate deductions for the same payroll run
-            if (salaryAdvanceRepaymentRepository.existsByAdvance_IdAndPayrollRun_Id(
-                    advance.getId(), run.getId())) {
-                continue;
-            }
-
-            // Determine deduction amount – never exceed outstanding balance
-            BigDecimal installment = advance.getInstallmentAmount();
-            if (installment == null) {
-                installment = advance.getOutstandingBalance();
-            }
-            if (advance.getOutstandingBalance().compareTo(installment) < 0) {
-                installment = advance.getOutstandingBalance();
-            }
-
-            // Create payroll line item for the deduction
-            PayrollLineItem lineItem = PayrollLineItem.builder()
-                    .payrollRunEmployee(runEmp)
-                    .componentCode("SAL_ADV_DED")
-                    .componentName("Salary Advance Repayment")
-                    .type("DEDUCTION")
-                    .amount(installment)
-                    .build();
-            lineItem.setTenantId(tenantId);
-            lineItemRepository.save(lineItem);
-
-            // Update employee totals for the repayment deduction
-            runEmp.setTotalDeductions(runEmp.getTotalDeductions().add(installment));
-            runEmp.setNetSalary(runEmp.getNetSalary().subtract(installment));
-            // Persist the updated PayrollRunEmployee
-            runEmployeeRepository.save(runEmp);
-
-            // Create repayment record
-            int installmentNumber = salaryAdvanceRepaymentRepository
-                    .findByAdvance_IdAndTenantId(advance.getId(), tenantId)
-                    .size() + 1;
-
-            SalaryAdvanceRepayment repayment = SalaryAdvanceRepayment.builder()
-                    .advance(advance)
-                    .payrollRun(run)
-                    .amount(installment)
-                    .installmentNumber(installmentNumber)
-                    .deductionDate(LocalDate.now())
-                    .build();
-            repayment.setTenantId(tenantId);
-            salaryAdvanceRepaymentRepository.save(repayment);
-
-            // Update advance balance and status
-            advance.setOutstandingBalance(advance.getOutstandingBalance().subtract(installment));
-
-            if (advance.getStatus() == SalaryAdvanceStatus.APPROVED) {
-                advance.setStatus(SalaryAdvanceStatus.ACTIVE);
-            }
-
-            if (advance.getOutstandingBalance().compareTo(BigDecimal.ZERO) == 0) {
-                advance.setStatus(SalaryAdvanceStatus.FULLY_REPAID);
-            } else if (advance.getOutstandingBalance().compareTo(BigDecimal.ZERO) > 0
-                    && advance.getStatus() == SalaryAdvanceStatus.ACTIVE) {
-                advance.setStatus(SalaryAdvanceStatus.PARTIALLY_REPAID);
-            }
-
-            salaryAdvanceRepository.save(advance);
-        }
-    }
-
-    // =========================================================
     // PAYROLL PERIOD MANAGEMENT
-    // =========================================================
-    // SALARY ADVANCE REPAYMENT INTEGRATION
-    // =========================================================
 
-    /**
-     * Apply salary‑advance repayments for the given employee during a payroll run.
-     * This method is called inside {@link #calculatePayrollRun(UUID, UUID)} for each
-     * {@link PayrollRunEmployee}. It creates deduction line items, persists repayment
-     * records and updates the advance status and outstanding balance.
-     */
-    private void applySalaryAdvanceRepayments(PayrollRunEmployee runEmp,
-                                              PayrollRun run,
-                                              UUID tenantId) {
-        // Fetch eligible advances for the tenant
-        List<SalaryAdvance> eligibleAdvances = salaryAdvanceRepository.findEligibleForPayrollRecovery(tenantId);
-
-        // Payroll period end date determines when repayments start
-        LocalDate periodEnd = run.getPayrollPeriod().getEndDate();
-
-        for (SalaryAdvance advance : eligibleAdvances) {
-            // Only advances belonging to the current employee
-            if (!advance.getEmployee().getId().equals(runEmp.getEmployee().getId())) {
-                continue;
-            }
-            // Repayment must have started
-            if (advance.getRepaymentStartDate() == null ||
-                advance.getRepaymentStartDate().isAfter(periodEnd)) {
-                continue;
-            }
-            // Prevent duplicate deductions for the same payroll run
-            if (salaryAdvanceRepaymentRepository.existsByAdvance_IdAndPayrollRun_Id(
-                    advance.getId(), run.getId())) {
-                continue;
-            }
-
-            // Determine deduction amount – never exceed outstanding balance
-            BigDecimal installment = advance.getInstallmentAmount();
-            if (installment == null) {
-                installment = advance.getOutstandingBalance();
-            }
-            if (advance.getOutstandingBalance().compareTo(installment) < 0) {
-                installment = advance.getOutstandingBalance();
-            }
-
-            // Create payroll line item for the deduction
-            PayrollLineItem lineItem = PayrollLineItem.builder()
-                    .payrollRunEmployee(runEmp)
-                    .componentCode("SAL_ADV_DED")
-                    .componentName("Salary Advance Repayment")
-                    .type("DEDUCTION")
-                    .amount(installment)
-                    .build();
-            lineItem.setTenantId(tenantId);
-            lineItemRepository.save(lineItem);
-
-            // Update employee totals for the repayment deduction
-            runEmp.setTotalDeductions(runEmp.getTotalDeductions().add(installment));
-            runEmp.setNetSalary(runEmp.getNetSalary().subtract(installment));
-            // Persist the updated PayrollRunEmployee
-            runEmployeeRepository.save(runEmp);
-
-            // Create repayment record
-            int installmentNumber = salaryAdvanceRepaymentRepository
-                    .findByAdvance_IdAndTenantId(advance.getId(), tenantId)
-                    .size() + 1;
-
-            SalaryAdvanceRepayment repayment = SalaryAdvanceRepayment.builder()
-                    .advance(advance)
-                    .payrollRun(run)
-                    .amount(installment)
-                    .installmentNumber(installmentNumber)
-                    .deductionDate(LocalDate.now())
-                    .build();
-            repayment.setTenantId(tenantId);
-            salaryAdvanceRepaymentRepository.save(repayment);
-
-            // Update advance balance and status
-            advance.setOutstandingBalance(advance.getOutstandingBalance().subtract(installment));
-
-            if (advance.getStatus() == SalaryAdvanceStatus.APPROVED) {
-                advance.setStatus(SalaryAdvanceStatus.ACTIVE);
-            }
-
-            if (advance.getOutstandingBalance().compareTo(BigDecimal.ZERO) == 0) {
-                advance.setStatus(SalaryAdvanceStatus.FULLY_REPAID);
-            } else if (advance.getOutstandingBalance().compareTo(BigDecimal.ZERO) > 0
-                    && advance.getStatus() == SalaryAdvanceStatus.ACTIVE) {
-                advance.setStatus(SalaryAdvanceStatus.PARTIALLY_REPAID);
-            }
-
-            salaryAdvanceRepository.save(advance);
-        }
-    }
-
-    // =========================================================
 
     @Transactional
     public PayrollPeriodDto createPeriod(PayrollPeriodDto dto) {
@@ -544,520 +281,93 @@ public class PayrollService {
         return toPeriodDto(period);
     }
 
-    // =========================================================
-    // SALARY ADVANCE REPAYMENT INTEGRATION
-    // =========================================================
 
-    /**
-     * Apply salary‑advance repayments for the given employee during a payroll run.
-     * This method is called inside {@link #calculatePayrollRun(UUID, UUID)} for each
-     * {@link PayrollRunEmployee}. It creates deduction line items, persists repayment
-     * records and updates the advance status and outstanding balance.
-     */
-    private void applySalaryAdvanceRepayments(PayrollRunEmployee runEmp,
-                                              PayrollRun run,
-                                              UUID tenantId) {
-        // Fetch eligible advances for the tenant
-        List<SalaryAdvance> eligibleAdvances = salaryAdvanceRepository.findEligibleForPayrollRecovery(tenantId);
-
-        // Payroll period end date determines when repayments start
-        LocalDate periodEnd = run.getPayrollPeriod().getEndDate();
-
-        for (SalaryAdvance advance : eligibleAdvances) {
-            // Only advances belonging to the current employee
-            if (!advance.getEmployee().getId().equals(runEmp.getEmployee().getId())) {
-                continue;
-            }
-            // Repayment must have started
-            if (advance.getRepaymentStartDate() == null ||
-                advance.getRepaymentStartDate().isAfter(periodEnd)) {
-                continue;
-            }
-            // Prevent duplicate deductions for the same payroll run
-            if (salaryAdvanceRepaymentRepository.existsByAdvance_IdAndPayrollRun_Id(
-                    advance.getId(), run.getId())) {
-                continue;
-            }
-
-            // Determine deduction amount – never exceed outstanding balance
-            BigDecimal installment = advance.getInstallmentAmount();
-            if (installment == null) {
-                installment = advance.getOutstandingBalance();
-            }
-            if (advance.getOutstandingBalance().compareTo(installment) < 0) {
-                installment = advance.getOutstandingBalance();
-            }
-
-            // Create payroll line item for the deduction
-            PayrollLineItem lineItem = PayrollLineItem.builder()
-                    .payrollRunEmployee(runEmp)
-                    .componentCode("SAL_ADV_DED")
-                    .componentName("Salary Advance Repayment")
-                    .type("DEDUCTION")
-                    .amount(installment)
-                    .build();
-            lineItem.setTenantId(tenantId);
-            lineItemRepository.save(lineItem);
-
-            // Update employee totals for the repayment deduction
-            runEmp.setTotalDeductions(runEmp.getTotalDeductions().add(installment));
-            runEmp.setNetSalary(runEmp.getNetSalary().subtract(installment));
-            // Persist the updated PayrollRunEmployee
-            runEmployeeRepository.save(runEmp);
-
-            // Create repayment record
-            int installmentNumber = salaryAdvanceRepaymentRepository
-                    .findByAdvance_IdAndTenantId(advance.getId(), tenantId)
-                    .size() + 1;
-
-            SalaryAdvanceRepayment repayment = SalaryAdvanceRepayment.builder()
-                    .advance(advance)
-                    .payrollRun(run)
-                    .amount(installment)
-                    .installmentNumber(installmentNumber)
-                    .deductionDate(LocalDate.now())
-                    .build();
-            repayment.setTenantId(tenantId);
-            salaryAdvanceRepaymentRepository.save(repayment);
-
-            // Update advance balance and status
-            advance.setOutstandingBalance(advance.getOutstandingBalance().subtract(installment));
-
-            if (advance.getStatus() == SalaryAdvanceStatus.APPROVED) {
-                advance.setStatus(SalaryAdvanceStatus.ACTIVE);
-            }
-
-            if (advance.getOutstandingBalance().compareTo(BigDecimal.ZERO) == 0) {
-                advance.setStatus(SalaryAdvanceStatus.FULLY_REPAID);
-            } else if (advance.getOutstandingBalance().compareTo(BigDecimal.ZERO) > 0
-                    && advance.getStatus() == SalaryAdvanceStatus.ACTIVE) {
-                advance.setStatus(SalaryAdvanceStatus.PARTIALLY_REPAID);
-            }
-
-            salaryAdvanceRepository.save(advance);
-        }
-    }
-
-    // =========================================================
     // PAYROLL PREVIEW - NO DATABASE WRITES
-    // =========================================================
-    // SALARY ADVANCE REPAYMENT INTEGRATION
-    // =========================================================
 
-    /**
-     * Apply salary‑advance repayments for the given employee during a payroll run.
-     * This method is called inside {@link #calculatePayrollRun(UUID, UUID)} for each
-     * {@link PayrollRunEmployee}. It creates deduction line items, persists repayment
-     * records and updates the advance status and outstanding balance.
-     */
-    private void applySalaryAdvanceRepayments(PayrollRunEmployee runEmp,
-                                              PayrollRun run,
-                                              UUID tenantId) {
-        // Fetch eligible advances for the tenant
-        List<SalaryAdvance> eligibleAdvances = salaryAdvanceRepository.findEligibleForPayrollRecovery(tenantId);
-
-        // Payroll period end date determines when repayments start
-        LocalDate periodEnd = run.getPayrollPeriod().getEndDate();
-
-        for (SalaryAdvance advance : eligibleAdvances) {
-            // Only advances belonging to the current employee
-            if (!advance.getEmployee().getId().equals(runEmp.getEmployee().getId())) {
-                continue;
-            }
-            // Repayment must have started
-            if (advance.getRepaymentStartDate() == null ||
-                advance.getRepaymentStartDate().isAfter(periodEnd)) {
-                continue;
-            }
-            // Prevent duplicate deductions for the same payroll run
-            if (salaryAdvanceRepaymentRepository.existsByAdvance_IdAndPayrollRun_Id(
-                    advance.getId(), run.getId())) {
-                continue;
-            }
-
-            // Determine deduction amount – never exceed outstanding balance
-            BigDecimal installment = advance.getInstallmentAmount();
-            if (installment == null) {
-                installment = advance.getOutstandingBalance();
-            }
-            if (advance.getOutstandingBalance().compareTo(installment) < 0) {
-                installment = advance.getOutstandingBalance();
-            }
-
-            // Create payroll line item for the deduction
-            PayrollLineItem lineItem = PayrollLineItem.builder()
-                    .payrollRunEmployee(runEmp)
-                    .componentCode("SAL_ADV_DED")
-                    .componentName("Salary Advance Repayment")
-                    .type("DEDUCTION")
-                    .amount(installment)
-                    .build();
-            lineItem.setTenantId(tenantId);
-            lineItemRepository.save(lineItem);
-
-            // Update employee totals for the repayment deduction
-            runEmp.setTotalDeductions(runEmp.getTotalDeductions().add(installment));
-            runEmp.setNetSalary(runEmp.getNetSalary().subtract(installment));
-            // Persist the updated PayrollRunEmployee
-            runEmployeeRepository.save(runEmp);
-
-            // Create repayment record
-            int installmentNumber = salaryAdvanceRepaymentRepository
-                    .findByAdvance_IdAndTenantId(advance.getId(), tenantId)
-                    .size() + 1;
-
-            SalaryAdvanceRepayment repayment = SalaryAdvanceRepayment.builder()
-                    .advance(advance)
-                    .payrollRun(run)
-                    .amount(installment)
-                    .installmentNumber(installmentNumber)
-                    .deductionDate(LocalDate.now())
-                    .build();
-            repayment.setTenantId(tenantId);
-            salaryAdvanceRepaymentRepository.save(repayment);
-
-            // Update advance balance and status
-            advance.setOutstandingBalance(advance.getOutstandingBalance().subtract(installment));
-
-            if (advance.getStatus() == SalaryAdvanceStatus.APPROVED) {
-                advance.setStatus(SalaryAdvanceStatus.ACTIVE);
-            }
-
-            if (advance.getOutstandingBalance().compareTo(BigDecimal.ZERO) == 0) {
-                advance.setStatus(SalaryAdvanceStatus.FULLY_REPAID);
-            } else if (advance.getOutstandingBalance().compareTo(BigDecimal.ZERO) > 0
-                    && advance.getStatus() == SalaryAdvanceStatus.ACTIVE) {
-                advance.setStatus(SalaryAdvanceStatus.PARTIALLY_REPAID);
-            }
-
-            salaryAdvanceRepository.save(advance);
-        }
-    }
-
-    // =========================================================
 
     @Transactional(readOnly = true)
-    public PayrollPreviewDto previewPayrollRun(UUID periodId) {
+public PayrollPreviewDto previewPayrollRun(UUID periodId) {
 
-        UUID tenantId = getRequiredTenantId();
+    UUID tenantId = getRequiredTenantId();
 
-        PayrollPeriod period = periodRepository.findByIdAndTenantId(periodId, tenantId)
-                .orElseThrow(() ->
-                        new ResourceNotFoundException("Payroll period not found: " + periodId));
+    PayrollPeriod period = periodRepository.findByIdAndTenantId(periodId, tenantId)
+            .orElseThrow(() ->
+                    new ResourceNotFoundException("Payroll period not found: " + periodId));
 
-        if ("FINALIZED".equals(period.getStatus())
-                || "PAID".equals(period.getStatus())) {
-            throw new IllegalStateException(
-                    "Cannot preview payroll on a period with status: " + period.getStatus());
-        }
-
-        List<Employee> employees = employeeRepository.findAll().stream()
-                .filter(e -> tenantId.equals(e.getTenantId()))
-                .filter(e -> "ACTIVE".equalsIgnoreCase(e.getEmploymentStatus())
-                        || "PROBATION".equalsIgnoreCase(e.getEmploymentStatus()))
-                .filter(e -> e.getJoiningDate() != null
-                        && !e.getJoiningDate().isAfter(period.getEndDate()))
-                .collect(Collectors.toList());
-
-        BigDecimal totalGross = BigDecimal.ZERO;
-        BigDecimal totalDeductions = BigDecimal.ZERO;
-        BigDecimal totalNet = BigDecimal.ZERO;
-
-        List<PayrollPreviewDto.EmployeePayrollSummaryDto> summaries = new ArrayList<>();
-        // placeholders for preview (no persistence)
-        PayrollRun run = null;
-        List<PayrollRunResultDto.FailedEmployeeDto> failures = new ArrayList<>();
-
-        for (Employee emp : employees) {
-            try {
-
-                PayrollCalculationEngine.CalculationResult calc =
-                        calculationEngine.calculateEmployeePayroll(tenantId, emp, period);
-
-                PayrollRunEmployee runEmp = PayrollRunEmployee.builder()
-                        .payrollRun(run)
-                        .employee(emp)
-                        .totalDays(calc.getTotalDaysInMonth())
-                        .payableDays(calc.getPayableDays())
-                        .unpaidLeaveDays(calc.getUnpaidLeaveDays())
-                        .workedDays(calc.getWorkedDays())
-                        .holidaysAndWeeklyOffs(calc.getHolidaysAndWeeklyOffs())
-                        .grossEarnings(calc.getGrossEarnings())
-                        .totalDeductions(calc.getTotalDeductions())
-                        .employerContributions(calc.getEmployerContributions())
-                        .netSalary(calc.getNetSalary())
-                        .isFrozen(false)
-                        .build();
-
-                runEmp.setTenantId(tenantId);
-                runEmp = runEmployeeRepository.save(runEmp);
-
-                for (PayrollLineItem li : calc.getLineItems()) {
-                    li.setPayrollRunEmployee(runEmp);
-                    lineItemRepository.save(li);
-                }
-
-                List<PayrollRunResultDto.LineItemDto> lineItemDtos = calc.getLineItems().stream()
-                        .map(li -> PayrollRunResultDto.LineItemDto.builder()
-                                .componentCode(li.getComponentCode())
-                                .componentName(li.getComponentName())
-                                .type(li.getType())
-                                .amount(li.getAmount())
-                                .build())
-                        .collect(Collectors.toList());
-
-
-
-
-
-
-                // Record successful employee for count
-            } catch (Exception ex) {
-                log.warn("Skipping payroll calculation for employee {}: {}", emp.getEmployeeCode(), ex.getMessage());
-                failures.add(new PayrollRunResultDto.FailedEmployeeDto(emp.getEmployeeCode(), ex.getMessage()));
-            }
-            try {
-
-                PayrollCalculationEngine.CalculationResult calc =
-                        calculationEngine.calculateEmployeePayroll(tenantId, emp, period);
-
-                List<PayrollPreviewDto.LineItemDto> lineItems =
-                        calc.getLineItems().stream()
-                                .map(li -> PayrollPreviewDto.LineItemDto.builder()
-                                        .componentCode(li.getComponentCode())
-                                        .componentName(li.getComponentName())
-                                        .type(li.getType())
-                                        .amount(li.getAmount())
-                                        .build())
-                                .collect(Collectors.toList());
-
-                summaries.add(
-                        PayrollPreviewDto.EmployeePayrollSummaryDto.builder()
-                                .employeeId(emp.getId())
-                                .employeeCode(emp.getEmployeeCode())
-                                .employeeName(emp.getFirstName() + " " + emp.getLastName())
-                                .totalDays(calc.getTotalDaysInMonth())
-                                .payableDays(calc.getPayableDays())
-                                .unpaidLeaveDays(calc.getUnpaidLeaveDays())
-                                .grossEarnings(calc.getGrossEarnings())
-                                .totalDeductions(calc.getTotalDeductions())
-                                .employerContributions(calc.getEmployerContributions())
-                                .netSalary(calc.getNetSalary())
-                                .lineItems(lineItems)
-                                .build()
-                );
-
-                totalGross = totalGross.add(calc.getGrossEarnings());
-                totalDeductions = totalDeductions.add(calc.getTotalDeductions());
-                totalNet = totalNet.add(calc.getNetSalary());
-
-            } catch (Exception ex) {
-                log.warn("Skipping payroll preview for employee {}: {}",
-                        emp.getEmployeeCode(), ex.getMessage());
-            }
-        }
-
-        return PayrollPreviewDto.builder()
-                .periodId(period.getId())
-                .processedEmployees(summaries.size())
-                .totalGross(totalGross)
-                .totalDeductions(totalDeductions)
-                .totalNet(totalNet)
-                .employeeSummaries(summaries)
-                .build();
+    if ("FINALIZED".equals(period.getStatus())
+            || "PAID".equals(period.getStatus())) {
+        throw new IllegalStateException(
+                "Cannot preview payroll on a period with status: " + period.getStatus());
     }
 
-    // =========================================================
-    // SALARY ADVANCE REPAYMENT INTEGRATION
-    // =========================================================
+    List<Employee> employees = employeeRepository.findAll().stream()
+            .filter(e -> tenantId.equals(e.getTenantId()))
+            .filter(e -> "ACTIVE".equalsIgnoreCase(e.getEmploymentStatus())
+                    || "PROBATION".equalsIgnoreCase(e.getEmploymentStatus()))
+            .filter(e -> e.getJoiningDate() != null
+                    && !e.getJoiningDate().isAfter(period.getEndDate()))
+            .collect(Collectors.toList());
 
-    /**
-     * Apply salary‑advance repayments for the given employee during a payroll run.
-     * This method is called inside {@link #calculatePayrollRun(UUID, UUID)} for each
-     * {@link PayrollRunEmployee}. It creates deduction line items, persists repayment
-     * records and updates the advance status and outstanding balance.
-     */
-    private void applySalaryAdvanceRepayments(PayrollRunEmployee runEmp,
-                                              PayrollRun run,
-                                              UUID tenantId) {
-        // Fetch eligible advances for the tenant
-        List<SalaryAdvance> eligibleAdvances = salaryAdvanceRepository.findEligibleForPayrollRecovery(tenantId);
+    BigDecimal totalGross = BigDecimal.ZERO;
+    BigDecimal totalDeductions = BigDecimal.ZERO;
+    BigDecimal totalNet = BigDecimal.ZERO;
 
-        // Payroll period end date determines when repayments start
-        LocalDate periodEnd = run.getPayrollPeriod().getEndDate();
+    List<PayrollPreviewDto.EmployeePayrollSummaryDto> summaries = new ArrayList<>();
 
-        for (SalaryAdvance advance : eligibleAdvances) {
-            // Only advances belonging to the current employee
-            if (!advance.getEmployee().getId().equals(runEmp.getEmployee().getId())) {
-                continue;
-            }
-            // Repayment must have started
-            if (advance.getRepaymentStartDate() == null ||
-                advance.getRepaymentStartDate().isAfter(periodEnd)) {
-                continue;
-            }
-            // Prevent duplicate deductions for the same payroll run
-            if (salaryAdvanceRepaymentRepository.existsByAdvance_IdAndPayrollRun_Id(
-                    advance.getId(), run.getId())) {
-                continue;
-            }
+    for (Employee emp : employees) {
+        try {
+            PayrollCalculationEngine.CalculationResult calc =
+                    calculationEngine.calculateEmployeePayroll(tenantId, emp, period);
 
-            // Determine deduction amount – never exceed outstanding balance
-            BigDecimal installment = advance.getInstallmentAmount();
-            if (installment == null) {
-                installment = advance.getOutstandingBalance();
-            }
-            if (advance.getOutstandingBalance().compareTo(installment) < 0) {
-                installment = advance.getOutstandingBalance();
-            }
+            List<PayrollPreviewDto.LineItemDto> lineItems =
+                    calc.getLineItems().stream()
+                            .map(li -> PayrollPreviewDto.LineItemDto.builder()
+                                    .componentCode(li.getComponentCode())
+                                    .componentName(li.getComponentName())
+                                    .type(li.getType())
+                                    .amount(li.getAmount())
+                                    .build())
+                            .collect(Collectors.toList());
 
-            // Create payroll line item for the deduction
-            PayrollLineItem lineItem = PayrollLineItem.builder()
-                    .payrollRunEmployee(runEmp)
-                    .componentCode("SAL_ADV_DED")
-                    .componentName("Salary Advance Repayment")
-                    .type("DEDUCTION")
-                    .amount(installment)
-                    .build();
-            lineItem.setTenantId(tenantId);
-            lineItemRepository.save(lineItem);
+            summaries.add(
+                    PayrollPreviewDto.EmployeePayrollSummaryDto.builder()
+                            .employeeId(emp.getId())
+                            .employeeCode(emp.getEmployeeCode())
+                            .employeeName(emp.getFirstName() + " " + emp.getLastName())
+                            .totalDays(calc.getTotalDaysInMonth())
+                            .payableDays(calc.getPayableDays())
+                            .unpaidLeaveDays(calc.getUnpaidLeaveDays())
+                            .grossEarnings(calc.getGrossEarnings())
+                            .totalDeductions(calc.getTotalDeductions())
+                            .employerContributions(calc.getEmployerContributions())
+                            .netSalary(calc.getNetSalary())
+                            .lineItems(lineItems)
+                            .build()
+            );
 
-            // Update employee totals for the repayment deduction
-            runEmp.setTotalDeductions(runEmp.getTotalDeductions().add(installment));
-            runEmp.setNetSalary(runEmp.getNetSalary().subtract(installment));
-            // Persist the updated PayrollRunEmployee
-            runEmployeeRepository.save(runEmp);
+            totalGross = totalGross.add(calc.getGrossEarnings());
+            totalDeductions = totalDeductions.add(calc.getTotalDeductions());
+            totalNet = totalNet.add(calc.getNetSalary());
 
-            // Create repayment record
-            int installmentNumber = salaryAdvanceRepaymentRepository
-                    .findByAdvance_IdAndTenantId(advance.getId(), tenantId)
-                    .size() + 1;
-
-            SalaryAdvanceRepayment repayment = SalaryAdvanceRepayment.builder()
-                    .advance(advance)
-                    .payrollRun(run)
-                    .amount(installment)
-                    .installmentNumber(installmentNumber)
-                    .deductionDate(LocalDate.now())
-                    .build();
-            repayment.setTenantId(tenantId);
-            salaryAdvanceRepaymentRepository.save(repayment);
-
-            // Update advance balance and status
-            advance.setOutstandingBalance(advance.getOutstandingBalance().subtract(installment));
-
-            if (advance.getStatus() == SalaryAdvanceStatus.APPROVED) {
-                advance.setStatus(SalaryAdvanceStatus.ACTIVE);
-            }
-
-            if (advance.getOutstandingBalance().compareTo(BigDecimal.ZERO) == 0) {
-                advance.setStatus(SalaryAdvanceStatus.FULLY_REPAID);
-            } else if (advance.getOutstandingBalance().compareTo(BigDecimal.ZERO) > 0
-                    && advance.getStatus() == SalaryAdvanceStatus.ACTIVE) {
-                advance.setStatus(SalaryAdvanceStatus.PARTIALLY_REPAID);
-            }
-
-            salaryAdvanceRepository.save(advance);
+        } catch (Exception ex) {
+            log.warn("Skipping payroll preview for employee {}: {}",
+                    emp.getEmployeeCode(), ex.getMessage());
         }
     }
 
-    // =========================================================
+    return PayrollPreviewDto.builder()
+            .periodId(period.getId())
+            .processedEmployees(summaries.size())
+            .totalGross(totalGross)
+            .totalDeductions(totalDeductions)
+            .totalNet(totalNet)
+            .employeeSummaries(summaries)
+            .build();
+}
+
+
     // PAYROLL RUN HISTORY
-    // =========================================================
-    // SALARY ADVANCE REPAYMENT INTEGRATION
-    // =========================================================
 
-    /**
-     * Apply salary‑advance repayments for the given employee during a payroll run.
-     * This method is called inside {@link #calculatePayrollRun(UUID, UUID)} for each
-     * {@link PayrollRunEmployee}. It creates deduction line items, persists repayment
-     * records and updates the advance status and outstanding balance.
-     */
-    private void applySalaryAdvanceRepayments(PayrollRunEmployee runEmp,
-                                              PayrollRun run,
-                                              UUID tenantId) {
-        // Fetch eligible advances for the tenant
-        List<SalaryAdvance> eligibleAdvances = salaryAdvanceRepository.findEligibleForPayrollRecovery(tenantId);
-
-        // Payroll period end date determines when repayments start
-        LocalDate periodEnd = run.getPayrollPeriod().getEndDate();
-
-        for (SalaryAdvance advance : eligibleAdvances) {
-            // Only advances belonging to the current employee
-            if (!advance.getEmployee().getId().equals(runEmp.getEmployee().getId())) {
-                continue;
-            }
-            // Repayment must have started
-            if (advance.getRepaymentStartDate() == null ||
-                advance.getRepaymentStartDate().isAfter(periodEnd)) {
-                continue;
-            }
-            // Prevent duplicate deductions for the same payroll run
-            if (salaryAdvanceRepaymentRepository.existsByAdvance_IdAndPayrollRun_Id(
-                    advance.getId(), run.getId())) {
-                continue;
-            }
-
-            // Determine deduction amount – never exceed outstanding balance
-            BigDecimal installment = advance.getInstallmentAmount();
-            if (installment == null) {
-                installment = advance.getOutstandingBalance();
-            }
-            if (advance.getOutstandingBalance().compareTo(installment) < 0) {
-                installment = advance.getOutstandingBalance();
-            }
-
-            // Create payroll line item for the deduction
-            PayrollLineItem lineItem = PayrollLineItem.builder()
-                    .payrollRunEmployee(runEmp)
-                    .componentCode("SAL_ADV_DED")
-                    .componentName("Salary Advance Repayment")
-                    .type("DEDUCTION")
-                    .amount(installment)
-                    .build();
-            lineItem.setTenantId(tenantId);
-            lineItemRepository.save(lineItem);
-
-            // Update employee totals for the repayment deduction
-            runEmp.setTotalDeductions(runEmp.getTotalDeductions().add(installment));
-            runEmp.setNetSalary(runEmp.getNetSalary().subtract(installment));
-            // Persist the updated PayrollRunEmployee
-            runEmployeeRepository.save(runEmp);
-
-            // Create repayment record
-            int installmentNumber = salaryAdvanceRepaymentRepository
-                    .findByAdvance_IdAndTenantId(advance.getId(), tenantId)
-                    .size() + 1;
-
-            SalaryAdvanceRepayment repayment = SalaryAdvanceRepayment.builder()
-                    .advance(advance)
-                    .payrollRun(run)
-                    .amount(installment)
-                    .installmentNumber(installmentNumber)
-                    .deductionDate(LocalDate.now())
-                    .build();
-            repayment.setTenantId(tenantId);
-            salaryAdvanceRepaymentRepository.save(repayment);
-
-            // Update advance balance and status
-            advance.setOutstandingBalance(advance.getOutstandingBalance().subtract(installment));
-
-            if (advance.getStatus() == SalaryAdvanceStatus.APPROVED) {
-                advance.setStatus(SalaryAdvanceStatus.ACTIVE);
-            }
-
-            if (advance.getOutstandingBalance().compareTo(BigDecimal.ZERO) == 0) {
-                advance.setStatus(SalaryAdvanceStatus.FULLY_REPAID);
-            } else if (advance.getOutstandingBalance().compareTo(BigDecimal.ZERO) > 0
-                    && advance.getStatus() == SalaryAdvanceStatus.ACTIVE) {
-                advance.setStatus(SalaryAdvanceStatus.PARTIALLY_REPAID);
-            }
-
-            salaryAdvanceRepository.save(advance);
-        }
-    }
-
-    // =========================================================
 
     @Transactional(readOnly = true)
     public List<PayrollRunDto> listRuns(UUID periodId) {
@@ -1106,197 +416,9 @@ public class PayrollService {
                 .collect(Collectors.toList());
     }
 
-    // =========================================================
-    // SALARY ADVANCE REPAYMENT INTEGRATION
-    // =========================================================
 
-    /**
-     * Apply salary‑advance repayments for the given employee during a payroll run.
-     * This method is called inside {@link #calculatePayrollRun(UUID, UUID)} for each
-     * {@link PayrollRunEmployee}. It creates deduction line items, persists repayment
-     * records and updates the advance status and outstanding balance.
-     */
-    private void applySalaryAdvanceRepayments(PayrollRunEmployee runEmp,
-                                              PayrollRun run,
-                                              UUID tenantId) {
-        // Fetch eligible advances for the tenant
-        List<SalaryAdvance> eligibleAdvances = salaryAdvanceRepository.findEligibleForPayrollRecovery(tenantId);
-
-        // Payroll period end date determines when repayments start
-        LocalDate periodEnd = run.getPayrollPeriod().getEndDate();
-
-        for (SalaryAdvance advance : eligibleAdvances) {
-            // Only advances belonging to the current employee
-            if (!advance.getEmployee().getId().equals(runEmp.getEmployee().getId())) {
-                continue;
-            }
-            // Repayment must have started
-            if (advance.getRepaymentStartDate() == null ||
-                advance.getRepaymentStartDate().isAfter(periodEnd)) {
-                continue;
-            }
-            // Prevent duplicate deductions for the same payroll run
-            if (salaryAdvanceRepaymentRepository.existsByAdvance_IdAndPayrollRun_Id(
-                    advance.getId(), run.getId())) {
-                continue;
-            }
-
-            // Determine deduction amount – never exceed outstanding balance
-            BigDecimal installment = advance.getInstallmentAmount();
-            if (installment == null) {
-                installment = advance.getOutstandingBalance();
-            }
-            if (advance.getOutstandingBalance().compareTo(installment) < 0) {
-                installment = advance.getOutstandingBalance();
-            }
-
-            // Create payroll line item for the deduction
-            PayrollLineItem lineItem = PayrollLineItem.builder()
-                    .payrollRunEmployee(runEmp)
-                    .componentCode("SAL_ADV_DED")
-                    .componentName("Salary Advance Repayment")
-                    .type("DEDUCTION")
-                    .amount(installment)
-                    .build();
-            lineItem.setTenantId(tenantId);
-            lineItemRepository.save(lineItem);
-
-            // Update employee totals for the repayment deduction
-            runEmp.setTotalDeductions(runEmp.getTotalDeductions().add(installment));
-            runEmp.setNetSalary(runEmp.getNetSalary().subtract(installment));
-            // Persist the updated PayrollRunEmployee
-            runEmployeeRepository.save(runEmp);
-
-            // Create repayment record
-            int installmentNumber = salaryAdvanceRepaymentRepository
-                    .findByAdvance_IdAndTenantId(advance.getId(), tenantId)
-                    .size() + 1;
-
-            SalaryAdvanceRepayment repayment = SalaryAdvanceRepayment.builder()
-                    .advance(advance)
-                    .payrollRun(run)
-                    .amount(installment)
-                    .installmentNumber(installmentNumber)
-                    .deductionDate(LocalDate.now())
-                    .build();
-            repayment.setTenantId(tenantId);
-            salaryAdvanceRepaymentRepository.save(repayment);
-
-            // Update advance balance and status
-            advance.setOutstandingBalance(advance.getOutstandingBalance().subtract(installment));
-
-            if (advance.getStatus() == SalaryAdvanceStatus.APPROVED) {
-                advance.setStatus(SalaryAdvanceStatus.ACTIVE);
-            }
-
-            if (advance.getOutstandingBalance().compareTo(BigDecimal.ZERO) == 0) {
-                advance.setStatus(SalaryAdvanceStatus.FULLY_REPAID);
-            } else if (advance.getOutstandingBalance().compareTo(BigDecimal.ZERO) > 0
-                    && advance.getStatus() == SalaryAdvanceStatus.ACTIVE) {
-                advance.setStatus(SalaryAdvanceStatus.PARTIALLY_REPAID);
-            }
-
-            salaryAdvanceRepository.save(advance);
-        }
-    }
-
-    // =========================================================
     // PAYROLL RUN DETAILS
-    // =========================================================
-    // SALARY ADVANCE REPAYMENT INTEGRATION
-    // =========================================================
 
-    /**
-     * Apply salary‑advance repayments for the given employee during a payroll run.
-     * This method is called inside {@link #calculatePayrollRun(UUID, UUID)} for each
-     * {@link PayrollRunEmployee}. It creates deduction line items, persists repayment
-     * records and updates the advance status and outstanding balance.
-     */
-    private void applySalaryAdvanceRepayments(PayrollRunEmployee runEmp,
-                                              PayrollRun run,
-                                              UUID tenantId) {
-        // Fetch eligible advances for the tenant
-        List<SalaryAdvance> eligibleAdvances = salaryAdvanceRepository.findEligibleForPayrollRecovery(tenantId);
-
-        // Payroll period end date determines when repayments start
-        LocalDate periodEnd = run.getPayrollPeriod().getEndDate();
-
-        for (SalaryAdvance advance : eligibleAdvances) {
-            // Only advances belonging to the current employee
-            if (!advance.getEmployee().getId().equals(runEmp.getEmployee().getId())) {
-                continue;
-            }
-            // Repayment must have started
-            if (advance.getRepaymentStartDate() == null ||
-                advance.getRepaymentStartDate().isAfter(periodEnd)) {
-                continue;
-            }
-            // Prevent duplicate deductions for the same payroll run
-            if (salaryAdvanceRepaymentRepository.existsByAdvance_IdAndPayrollRun_Id(
-                    advance.getId(), run.getId())) {
-                continue;
-            }
-
-            // Determine deduction amount – never exceed outstanding balance
-            BigDecimal installment = advance.getInstallmentAmount();
-            if (installment == null) {
-                installment = advance.getOutstandingBalance();
-            }
-            if (advance.getOutstandingBalance().compareTo(installment) < 0) {
-                installment = advance.getOutstandingBalance();
-            }
-
-            // Create payroll line item for the deduction
-            PayrollLineItem lineItem = PayrollLineItem.builder()
-                    .payrollRunEmployee(runEmp)
-                    .componentCode("SAL_ADV_DED")
-                    .componentName("Salary Advance Repayment")
-                    .type("DEDUCTION")
-                    .amount(installment)
-                    .build();
-            lineItem.setTenantId(tenantId);
-            lineItemRepository.save(lineItem);
-
-            // Update employee totals for the repayment deduction
-            runEmp.setTotalDeductions(runEmp.getTotalDeductions().add(installment));
-            runEmp.setNetSalary(runEmp.getNetSalary().subtract(installment));
-            // Persist the updated PayrollRunEmployee
-            runEmployeeRepository.save(runEmp);
-
-            // Create repayment record
-            int installmentNumber = salaryAdvanceRepaymentRepository
-                    .findByAdvance_IdAndTenantId(advance.getId(), tenantId)
-                    .size() + 1;
-
-            SalaryAdvanceRepayment repayment = SalaryAdvanceRepayment.builder()
-                    .advance(advance)
-                    .payrollRun(run)
-                    .amount(installment)
-                    .installmentNumber(installmentNumber)
-                    .deductionDate(LocalDate.now())
-                    .build();
-            repayment.setTenantId(tenantId);
-            salaryAdvanceRepaymentRepository.save(repayment);
-
-            // Update advance balance and status
-            advance.setOutstandingBalance(advance.getOutstandingBalance().subtract(installment));
-
-            if (advance.getStatus() == SalaryAdvanceStatus.APPROVED) {
-                advance.setStatus(SalaryAdvanceStatus.ACTIVE);
-            }
-
-            if (advance.getOutstandingBalance().compareTo(BigDecimal.ZERO) == 0) {
-                advance.setStatus(SalaryAdvanceStatus.FULLY_REPAID);
-            } else if (advance.getOutstandingBalance().compareTo(BigDecimal.ZERO) > 0
-                    && advance.getStatus() == SalaryAdvanceStatus.ACTIVE) {
-                advance.setStatus(SalaryAdvanceStatus.PARTIALLY_REPAID);
-            }
-
-            salaryAdvanceRepository.save(advance);
-        }
-    }
-
-    // =========================================================
 
     @Transactional(readOnly = true)
     public PayrollRunResultDto getRunDetails(UUID runId) {
@@ -1373,198 +495,11 @@ public class PayrollService {
                 .build();
     }
 
-    // =========================================================
-    // SALARY ADVANCE REPAYMENT INTEGRATION
-    // =========================================================
 
-    /**
-     * Apply salary‑advance repayments for the given employee during a payroll run.
-     * This method is called inside {@link #calculatePayrollRun(UUID, UUID)} for each
-     * {@link PayrollRunEmployee}. It creates deduction line items, persists repayment
-     * records and updates the advance status and outstanding balance.
-     */
-    private void applySalaryAdvanceRepayments(PayrollRunEmployee runEmp,
-                                              PayrollRun run,
-                                              UUID tenantId) {
-        // Fetch eligible advances for the tenant
-        List<SalaryAdvance> eligibleAdvances = salaryAdvanceRepository.findEligibleForPayrollRecovery(tenantId);
-
-        // Payroll period end date determines when repayments start
-        LocalDate periodEnd = run.getPayrollPeriod().getEndDate();
-
-        for (SalaryAdvance advance : eligibleAdvances) {
-            // Only advances belonging to the current employee
-            if (!advance.getEmployee().getId().equals(runEmp.getEmployee().getId())) {
-                continue;
-            }
-            // Repayment must have started
-            if (advance.getRepaymentStartDate() == null ||
-                advance.getRepaymentStartDate().isAfter(periodEnd)) {
-                continue;
-            }
-            // Prevent duplicate deductions for the same payroll run
-            if (salaryAdvanceRepaymentRepository.existsByAdvance_IdAndPayrollRun_Id(
-                    advance.getId(), run.getId())) {
-                continue;
-            }
-
-            // Determine deduction amount – never exceed outstanding balance
-            BigDecimal installment = advance.getInstallmentAmount();
-            if (installment == null) {
-                installment = advance.getOutstandingBalance();
-            }
-            if (advance.getOutstandingBalance().compareTo(installment) < 0) {
-                installment = advance.getOutstandingBalance();
-            }
-
-            // Create payroll line item for the deduction
-            PayrollLineItem lineItem = PayrollLineItem.builder()
-                    .payrollRunEmployee(runEmp)
-                    .componentCode("SAL_ADV_DED")
-                    .componentName("Salary Advance Repayment")
-                    .type("DEDUCTION")
-                    .amount(installment)
-                    .build();
-            lineItem.setTenantId(tenantId);
-            lineItemRepository.save(lineItem);
-
-            // Update employee totals for the repayment deduction
-            runEmp.setTotalDeductions(runEmp.getTotalDeductions().add(installment));
-            runEmp.setNetSalary(runEmp.getNetSalary().subtract(installment));
-            // Persist the updated PayrollRunEmployee
-            runEmployeeRepository.save(runEmp);
-
-            // Create repayment record
-            int installmentNumber = salaryAdvanceRepaymentRepository
-                    .findByAdvance_IdAndTenantId(advance.getId(), tenantId)
-                    .size() + 1;
-
-            SalaryAdvanceRepayment repayment = SalaryAdvanceRepayment.builder()
-                    .advance(advance)
-                    .payrollRun(run)
-                    .amount(installment)
-                    .installmentNumber(installmentNumber)
-                    .deductionDate(LocalDate.now())
-                    .build();
-            repayment.setTenantId(tenantId);
-            salaryAdvanceRepaymentRepository.save(repayment);
-
-            // Update advance balance and status
-            advance.setOutstandingBalance(advance.getOutstandingBalance().subtract(installment));
-
-            if (advance.getStatus() == SalaryAdvanceStatus.APPROVED) {
-                advance.setStatus(SalaryAdvanceStatus.ACTIVE);
-            }
-
-            if (advance.getOutstandingBalance().compareTo(BigDecimal.ZERO) == 0) {
-                advance.setStatus(SalaryAdvanceStatus.FULLY_REPAID);
-            } else if (advance.getOutstandingBalance().compareTo(BigDecimal.ZERO) > 0
-                    && advance.getStatus() == SalaryAdvanceStatus.ACTIVE) {
-                advance.setStatus(SalaryAdvanceStatus.PARTIALLY_REPAID);
-            }
-
-            salaryAdvanceRepository.save(advance);
-        }
-    }
-
-    // =========================================================
     // CALCULATE PAYROLL
-    // =========================================================
-    // SALARY ADVANCE REPAYMENT INTEGRATION
-    // =========================================================
 
-    /**
-     * Apply salary‑advance repayments for the given employee during a payroll run.
-     * This method is called inside {@link #calculatePayrollRun(UUID, UUID)} for each
-     * {@link PayrollRunEmployee}. It creates deduction line items, persists repayment
-     * records and updates the advance status and outstanding balance.
-     */
-    private void applySalaryAdvanceRepayments(PayrollRunEmployee runEmp,
-                                              PayrollRun run,
-                                              UUID tenantId) {
-        // Fetch eligible advances for the tenant
-        List<SalaryAdvance> eligibleAdvances = salaryAdvanceRepository.findEligibleForPayrollRecovery(tenantId);
 
-        // Payroll period end date determines when repayments start
-        LocalDate periodEnd = run.getPayrollPeriod().getEndDate();
-
-        for (SalaryAdvance advance : eligibleAdvances) {
-            // Only advances belonging to the current employee
-            if (!advance.getEmployee().getId().equals(runEmp.getEmployee().getId())) {
-                continue;
-            }
-            // Repayment must have started
-            if (advance.getRepaymentStartDate() == null ||
-                advance.getRepaymentStartDate().isAfter(periodEnd)) {
-                continue;
-            }
-            // Prevent duplicate deductions for the same payroll run
-            if (salaryAdvanceRepaymentRepository.existsByAdvance_IdAndPayrollRun_Id(
-                    advance.getId(), run.getId())) {
-                continue;
-            }
-
-            // Determine deduction amount – never exceed outstanding balance
-            BigDecimal installment = advance.getInstallmentAmount();
-            if (installment == null) {
-                installment = advance.getOutstandingBalance();
-            }
-            if (advance.getOutstandingBalance().compareTo(installment) < 0) {
-                installment = advance.getOutstandingBalance();
-            }
-
-            // Create payroll line item for the deduction
-            PayrollLineItem lineItem = PayrollLineItem.builder()
-                    .payrollRunEmployee(runEmp)
-                    .componentCode("SAL_ADV_DED")
-                    .componentName("Salary Advance Repayment")
-                    .type("DEDUCTION")
-                    .amount(installment)
-                    .build();
-            lineItem.setTenantId(tenantId);
-            lineItemRepository.save(lineItem);
-
-            // Update employee totals for the repayment deduction
-            runEmp.setTotalDeductions(runEmp.getTotalDeductions().add(installment));
-            runEmp.setNetSalary(runEmp.getNetSalary().subtract(installment));
-            // Persist the updated PayrollRunEmployee
-            runEmployeeRepository.save(runEmp);
-
-            // Create repayment record
-            int installmentNumber = salaryAdvanceRepaymentRepository
-                    .findByAdvance_IdAndTenantId(advance.getId(), tenantId)
-                    .size() + 1;
-
-            SalaryAdvanceRepayment repayment = SalaryAdvanceRepayment.builder()
-                    .advance(advance)
-                    .payrollRun(run)
-                    .amount(installment)
-                    .installmentNumber(installmentNumber)
-                    .deductionDate(LocalDate.now())
-                    .build();
-            repayment.setTenantId(tenantId);
-            salaryAdvanceRepaymentRepository.save(repayment);
-
-            // Update advance balance and status
-            advance.setOutstandingBalance(advance.getOutstandingBalance().subtract(installment));
-
-            if (advance.getStatus() == SalaryAdvanceStatus.APPROVED) {
-                advance.setStatus(SalaryAdvanceStatus.ACTIVE);
-            }
-
-            if (advance.getOutstandingBalance().compareTo(BigDecimal.ZERO) == 0) {
-                advance.setStatus(SalaryAdvanceStatus.FULLY_REPAID);
-            } else if (advance.getOutstandingBalance().compareTo(BigDecimal.ZERO) > 0
-                    && advance.getStatus() == SalaryAdvanceStatus.ACTIVE) {
-                advance.setStatus(SalaryAdvanceStatus.PARTIALLY_REPAID);
-            }
-
-            salaryAdvanceRepository.save(advance);
-        }
-    }
-
-    // =========================================================
-
+    @SneakyThrows(JsonProcessingException.class)
     @Transactional(rollbackFor = JsonProcessingException.class)
     public PayrollRunResultDto calculatePayrollRun(UUID periodId, UUID currentUserId) {
 
@@ -1649,53 +584,6 @@ public class PayrollService {
                     lineItemRepository.save(li);
                 }
 
-                List<PayrollRunResultDto.LineItemDto> lineItemDtos = calc.getLineItems().stream()
-                        .map(li -> PayrollRunResultDto.LineItemDto.builder()
-                                .componentCode(li.getComponentCode())
-                                .componentName(li.getComponentName())
-                                .type(li.getType())
-                                .amount(li.getAmount())
-                                .build())
-                        .collect(Collectors.toList());
-
-
-
-
-
-
-                // Record successful employee for count
-            } catch (Exception ex) {
-                log.warn("Skipping payroll calculation for employee {}: {}", emp.getEmployeeCode(), ex.getMessage());
-                failures.add(new PayrollRunResultDto.FailedEmployeeDto(emp.getEmployeeCode(), ex.getMessage()));
-            }
-            try {
-
-                PayrollCalculationEngine.CalculationResult calc =
-                        calculationEngine.calculateEmployeePayroll(tenantId, emp, period);
-
-                PayrollRunEmployee runEmp = PayrollRunEmployee.builder()
-                        .payrollRun(run)
-                        .employee(emp)
-                        .totalDays(calc.getTotalDaysInMonth())
-                        .payableDays(calc.getPayableDays())
-                        .unpaidLeaveDays(calc.getUnpaidLeaveDays())
-                        .workedDays(calc.getWorkedDays())
-                        .holidaysAndWeeklyOffs(calc.getHolidaysAndWeeklyOffs())
-                        .grossEarnings(calc.getGrossEarnings())
-                        .totalDeductions(calc.getTotalDeductions())
-                        .employerContributions(calc.getEmployerContributions())
-                        .netSalary(calc.getNetSalary())
-                        .isFrozen(false)
-                        .build();
-
-                runEmp.setTenantId(tenantId);
-                runEmp = runEmployeeRepository.save(runEmp);
-
-                for (PayrollLineItem li : calc.getLineItems()) {
-                    li.setPayrollRunEmployee(runEmp);
-                    lineItemRepository.save(li);
-                }
-
                 PayrollCalculationSnapshot snapshot =
                         PayrollCalculationSnapshot.builder()
                                 .payrollRunEmployee(runEmp)
@@ -1742,6 +630,7 @@ public class PayrollService {
             } catch (Exception ex) {
                 log.warn("Skipping payroll calculation for employee {}: {}",
                         emp.getEmployeeCode(), ex.getMessage());
+                failures.add(new PayrollRunResultDto.FailedEmployeeDto(emp.getEmployeeCode(), ex.getMessage()));
             }
         }
 
@@ -1755,6 +644,10 @@ public class PayrollService {
         // Add repayments to deductions and subtract from net salary
         runTotalDeductions = runTotalDeductions.add(repaymentTotal);
         runTotalNet = runTotalNet.subtract(repaymentTotal);
+
+        if (!failures.isEmpty()) {
+            run.setFailedEmployeesJson(objectMapper.writeValueAsString(failures));
+        }
 
         run.setStatus("COMPLETED");
         run.setCompletedAt(Instant.now());
@@ -1777,200 +670,13 @@ public class PayrollService {
                 .totalDeductions(runTotalDeductions)
                 .totalNet(runTotalNet)
                 .employeeSummaries(summaries)
+                .failedEmployees(failures)
                 .build();
     }
 
-    // =========================================================
-    // SALARY ADVANCE REPAYMENT INTEGRATION
-    // =========================================================
 
-    /**
-     * Apply salary‑advance repayments for the given employee during a payroll run.
-     * This method is called inside {@link #calculatePayrollRun(UUID, UUID)} for each
-     * {@link PayrollRunEmployee}. It creates deduction line items, persists repayment
-     * records and updates the advance status and outstanding balance.
-     */
-    private void applySalaryAdvanceRepayments(PayrollRunEmployee runEmp,
-                                              PayrollRun run,
-                                              UUID tenantId) {
-        // Fetch eligible advances for the tenant
-        List<SalaryAdvance> eligibleAdvances = salaryAdvanceRepository.findEligibleForPayrollRecovery(tenantId);
-
-        // Payroll period end date determines when repayments start
-        LocalDate periodEnd = run.getPayrollPeriod().getEndDate();
-
-        for (SalaryAdvance advance : eligibleAdvances) {
-            // Only advances belonging to the current employee
-            if (!advance.getEmployee().getId().equals(runEmp.getEmployee().getId())) {
-                continue;
-            }
-            // Repayment must have started
-            if (advance.getRepaymentStartDate() == null ||
-                advance.getRepaymentStartDate().isAfter(periodEnd)) {
-                continue;
-            }
-            // Prevent duplicate deductions for the same payroll run
-            if (salaryAdvanceRepaymentRepository.existsByAdvance_IdAndPayrollRun_Id(
-                    advance.getId(), run.getId())) {
-                continue;
-            }
-
-            // Determine deduction amount – never exceed outstanding balance
-            BigDecimal installment = advance.getInstallmentAmount();
-            if (installment == null) {
-                installment = advance.getOutstandingBalance();
-            }
-            if (advance.getOutstandingBalance().compareTo(installment) < 0) {
-                installment = advance.getOutstandingBalance();
-            }
-
-            // Create payroll line item for the deduction
-            PayrollLineItem lineItem = PayrollLineItem.builder()
-                    .payrollRunEmployee(runEmp)
-                    .componentCode("SAL_ADV_DED")
-                    .componentName("Salary Advance Repayment")
-                    .type("DEDUCTION")
-                    .amount(installment)
-                    .build();
-            lineItem.setTenantId(tenantId);
-            lineItemRepository.save(lineItem);
-
-            // Update employee totals for the repayment deduction
-            runEmp.setTotalDeductions(runEmp.getTotalDeductions().add(installment));
-            runEmp.setNetSalary(runEmp.getNetSalary().subtract(installment));
-            // Persist the updated PayrollRunEmployee
-            runEmployeeRepository.save(runEmp);
-
-            // Create repayment record
-            int installmentNumber = salaryAdvanceRepaymentRepository
-                    .findByAdvance_IdAndTenantId(advance.getId(), tenantId)
-                    .size() + 1;
-
-            SalaryAdvanceRepayment repayment = SalaryAdvanceRepayment.builder()
-                    .advance(advance)
-                    .payrollRun(run)
-                    .amount(installment)
-                    .installmentNumber(installmentNumber)
-                    .deductionDate(LocalDate.now())
-                    .build();
-            repayment.setTenantId(tenantId);
-            salaryAdvanceRepaymentRepository.save(repayment);
-
-            // Update advance balance and status
-            advance.setOutstandingBalance(advance.getOutstandingBalance().subtract(installment));
-
-            if (advance.getStatus() == SalaryAdvanceStatus.APPROVED) {
-                advance.setStatus(SalaryAdvanceStatus.ACTIVE);
-            }
-
-            if (advance.getOutstandingBalance().compareTo(BigDecimal.ZERO) == 0) {
-                advance.setStatus(SalaryAdvanceStatus.FULLY_REPAID);
-            } else if (advance.getOutstandingBalance().compareTo(BigDecimal.ZERO) > 0
-                    && advance.getStatus() == SalaryAdvanceStatus.ACTIVE) {
-                advance.setStatus(SalaryAdvanceStatus.PARTIALLY_REPAID);
-            }
-
-            salaryAdvanceRepository.save(advance);
-        }
-    }
-
-    // =========================================================
     // APPROVAL
-    // =========================================================
-    // SALARY ADVANCE REPAYMENT INTEGRATION
-    // =========================================================
 
-    /**
-     * Apply salary‑advance repayments for the given employee during a payroll run.
-     * This method is called inside {@link #calculatePayrollRun(UUID, UUID)} for each
-     * {@link PayrollRunEmployee}. It creates deduction line items, persists repayment
-     * records and updates the advance status and outstanding balance.
-     */
-    private void applySalaryAdvanceRepayments(PayrollRunEmployee runEmp,
-                                              PayrollRun run,
-                                              UUID tenantId) {
-        // Fetch eligible advances for the tenant
-        List<SalaryAdvance> eligibleAdvances = salaryAdvanceRepository.findEligibleForPayrollRecovery(tenantId);
-
-        // Payroll period end date determines when repayments start
-        LocalDate periodEnd = run.getPayrollPeriod().getEndDate();
-
-        for (SalaryAdvance advance : eligibleAdvances) {
-            // Only advances belonging to the current employee
-            if (!advance.getEmployee().getId().equals(runEmp.getEmployee().getId())) {
-                continue;
-            }
-            // Repayment must have started
-            if (advance.getRepaymentStartDate() == null ||
-                advance.getRepaymentStartDate().isAfter(periodEnd)) {
-                continue;
-            }
-            // Prevent duplicate deductions for the same payroll run
-            if (salaryAdvanceRepaymentRepository.existsByAdvance_IdAndPayrollRun_Id(
-                    advance.getId(), run.getId())) {
-                continue;
-            }
-
-            // Determine deduction amount – never exceed outstanding balance
-            BigDecimal installment = advance.getInstallmentAmount();
-            if (installment == null) {
-                installment = advance.getOutstandingBalance();
-            }
-            if (advance.getOutstandingBalance().compareTo(installment) < 0) {
-                installment = advance.getOutstandingBalance();
-            }
-
-            // Create payroll line item for the deduction
-            PayrollLineItem lineItem = PayrollLineItem.builder()
-                    .payrollRunEmployee(runEmp)
-                    .componentCode("SAL_ADV_DED")
-                    .componentName("Salary Advance Repayment")
-                    .type("DEDUCTION")
-                    .amount(installment)
-                    .build();
-            lineItem.setTenantId(tenantId);
-            lineItemRepository.save(lineItem);
-
-            // Update employee totals for the repayment deduction
-            runEmp.setTotalDeductions(runEmp.getTotalDeductions().add(installment));
-            runEmp.setNetSalary(runEmp.getNetSalary().subtract(installment));
-            // Persist the updated PayrollRunEmployee
-            runEmployeeRepository.save(runEmp);
-
-            // Create repayment record
-            int installmentNumber = salaryAdvanceRepaymentRepository
-                    .findByAdvance_IdAndTenantId(advance.getId(), tenantId)
-                    .size() + 1;
-
-            SalaryAdvanceRepayment repayment = SalaryAdvanceRepayment.builder()
-                    .advance(advance)
-                    .payrollRun(run)
-                    .amount(installment)
-                    .installmentNumber(installmentNumber)
-                    .deductionDate(LocalDate.now())
-                    .build();
-            repayment.setTenantId(tenantId);
-            salaryAdvanceRepaymentRepository.save(repayment);
-
-            // Update advance balance and status
-            advance.setOutstandingBalance(advance.getOutstandingBalance().subtract(installment));
-
-            if (advance.getStatus() == SalaryAdvanceStatus.APPROVED) {
-                advance.setStatus(SalaryAdvanceStatus.ACTIVE);
-            }
-
-            if (advance.getOutstandingBalance().compareTo(BigDecimal.ZERO) == 0) {
-                advance.setStatus(SalaryAdvanceStatus.FULLY_REPAID);
-            } else if (advance.getOutstandingBalance().compareTo(BigDecimal.ZERO) > 0
-                    && advance.getStatus() == SalaryAdvanceStatus.ACTIVE) {
-                advance.setStatus(SalaryAdvanceStatus.PARTIALLY_REPAID);
-            }
-
-            salaryAdvanceRepository.save(advance);
-        }
-    }
-
-    // =========================================================
 
     @Transactional
     public PayrollPeriodDto approvePeriod(UUID periodId) {
@@ -2004,197 +710,9 @@ public class PayrollService {
         return toPeriodDto(period);
     }
 
-    // =========================================================
-    // SALARY ADVANCE REPAYMENT INTEGRATION
-    // =========================================================
 
-    /**
-     * Apply salary‑advance repayments for the given employee during a payroll run.
-     * This method is called inside {@link #calculatePayrollRun(UUID, UUID)} for each
-     * {@link PayrollRunEmployee}. It creates deduction line items, persists repayment
-     * records and updates the advance status and outstanding balance.
-     */
-    private void applySalaryAdvanceRepayments(PayrollRunEmployee runEmp,
-                                              PayrollRun run,
-                                              UUID tenantId) {
-        // Fetch eligible advances for the tenant
-        List<SalaryAdvance> eligibleAdvances = salaryAdvanceRepository.findEligibleForPayrollRecovery(tenantId);
-
-        // Payroll period end date determines when repayments start
-        LocalDate periodEnd = run.getPayrollPeriod().getEndDate();
-
-        for (SalaryAdvance advance : eligibleAdvances) {
-            // Only advances belonging to the current employee
-            if (!advance.getEmployee().getId().equals(runEmp.getEmployee().getId())) {
-                continue;
-            }
-            // Repayment must have started
-            if (advance.getRepaymentStartDate() == null ||
-                advance.getRepaymentStartDate().isAfter(periodEnd)) {
-                continue;
-            }
-            // Prevent duplicate deductions for the same payroll run
-            if (salaryAdvanceRepaymentRepository.existsByAdvance_IdAndPayrollRun_Id(
-                    advance.getId(), run.getId())) {
-                continue;
-            }
-
-            // Determine deduction amount – never exceed outstanding balance
-            BigDecimal installment = advance.getInstallmentAmount();
-            if (installment == null) {
-                installment = advance.getOutstandingBalance();
-            }
-            if (advance.getOutstandingBalance().compareTo(installment) < 0) {
-                installment = advance.getOutstandingBalance();
-            }
-
-            // Create payroll line item for the deduction
-            PayrollLineItem lineItem = PayrollLineItem.builder()
-                    .payrollRunEmployee(runEmp)
-                    .componentCode("SAL_ADV_DED")
-                    .componentName("Salary Advance Repayment")
-                    .type("DEDUCTION")
-                    .amount(installment)
-                    .build();
-            lineItem.setTenantId(tenantId);
-            lineItemRepository.save(lineItem);
-
-            // Update employee totals for the repayment deduction
-            runEmp.setTotalDeductions(runEmp.getTotalDeductions().add(installment));
-            runEmp.setNetSalary(runEmp.getNetSalary().subtract(installment));
-            // Persist the updated PayrollRunEmployee
-            runEmployeeRepository.save(runEmp);
-
-            // Create repayment record
-            int installmentNumber = salaryAdvanceRepaymentRepository
-                    .findByAdvance_IdAndTenantId(advance.getId(), tenantId)
-                    .size() + 1;
-
-            SalaryAdvanceRepayment repayment = SalaryAdvanceRepayment.builder()
-                    .advance(advance)
-                    .payrollRun(run)
-                    .amount(installment)
-                    .installmentNumber(installmentNumber)
-                    .deductionDate(LocalDate.now())
-                    .build();
-            repayment.setTenantId(tenantId);
-            salaryAdvanceRepaymentRepository.save(repayment);
-
-            // Update advance balance and status
-            advance.setOutstandingBalance(advance.getOutstandingBalance().subtract(installment));
-
-            if (advance.getStatus() == SalaryAdvanceStatus.APPROVED) {
-                advance.setStatus(SalaryAdvanceStatus.ACTIVE);
-            }
-
-            if (advance.getOutstandingBalance().compareTo(BigDecimal.ZERO) == 0) {
-                advance.setStatus(SalaryAdvanceStatus.FULLY_REPAID);
-            } else if (advance.getOutstandingBalance().compareTo(BigDecimal.ZERO) > 0
-                    && advance.getStatus() == SalaryAdvanceStatus.ACTIVE) {
-                advance.setStatus(SalaryAdvanceStatus.PARTIALLY_REPAID);
-            }
-
-            salaryAdvanceRepository.save(advance);
-        }
-    }
-
-    // =========================================================
     // FINALIZATION AND PAYSLIP GENERATION
-    // =========================================================
-    // SALARY ADVANCE REPAYMENT INTEGRATION
-    // =========================================================
 
-    /**
-     * Apply salary‑advance repayments for the given employee during a payroll run.
-     * This method is called inside {@link #calculatePayrollRun(UUID, UUID)} for each
-     * {@link PayrollRunEmployee}. It creates deduction line items, persists repayment
-     * records and updates the advance status and outstanding balance.
-     */
-    private void applySalaryAdvanceRepayments(PayrollRunEmployee runEmp,
-                                              PayrollRun run,
-                                              UUID tenantId) {
-        // Fetch eligible advances for the tenant
-        List<SalaryAdvance> eligibleAdvances = salaryAdvanceRepository.findEligibleForPayrollRecovery(tenantId);
-
-        // Payroll period end date determines when repayments start
-        LocalDate periodEnd = run.getPayrollPeriod().getEndDate();
-
-        for (SalaryAdvance advance : eligibleAdvances) {
-            // Only advances belonging to the current employee
-            if (!advance.getEmployee().getId().equals(runEmp.getEmployee().getId())) {
-                continue;
-            }
-            // Repayment must have started
-            if (advance.getRepaymentStartDate() == null ||
-                advance.getRepaymentStartDate().isAfter(periodEnd)) {
-                continue;
-            }
-            // Prevent duplicate deductions for the same payroll run
-            if (salaryAdvanceRepaymentRepository.existsByAdvance_IdAndPayrollRun_Id(
-                    advance.getId(), run.getId())) {
-                continue;
-            }
-
-            // Determine deduction amount – never exceed outstanding balance
-            BigDecimal installment = advance.getInstallmentAmount();
-            if (installment == null) {
-                installment = advance.getOutstandingBalance();
-            }
-            if (advance.getOutstandingBalance().compareTo(installment) < 0) {
-                installment = advance.getOutstandingBalance();
-            }
-
-            // Create payroll line item for the deduction
-            PayrollLineItem lineItem = PayrollLineItem.builder()
-                    .payrollRunEmployee(runEmp)
-                    .componentCode("SAL_ADV_DED")
-                    .componentName("Salary Advance Repayment")
-                    .type("DEDUCTION")
-                    .amount(installment)
-                    .build();
-            lineItem.setTenantId(tenantId);
-            lineItemRepository.save(lineItem);
-
-            // Update employee totals for the repayment deduction
-            runEmp.setTotalDeductions(runEmp.getTotalDeductions().add(installment));
-            runEmp.setNetSalary(runEmp.getNetSalary().subtract(installment));
-            // Persist the updated PayrollRunEmployee
-            runEmployeeRepository.save(runEmp);
-
-            // Create repayment record
-            int installmentNumber = salaryAdvanceRepaymentRepository
-                    .findByAdvance_IdAndTenantId(advance.getId(), tenantId)
-                    .size() + 1;
-
-            SalaryAdvanceRepayment repayment = SalaryAdvanceRepayment.builder()
-                    .advance(advance)
-                    .payrollRun(run)
-                    .amount(installment)
-                    .installmentNumber(installmentNumber)
-                    .deductionDate(LocalDate.now())
-                    .build();
-            repayment.setTenantId(tenantId);
-            salaryAdvanceRepaymentRepository.save(repayment);
-
-            // Update advance balance and status
-            advance.setOutstandingBalance(advance.getOutstandingBalance().subtract(installment));
-
-            if (advance.getStatus() == SalaryAdvanceStatus.APPROVED) {
-                advance.setStatus(SalaryAdvanceStatus.ACTIVE);
-            }
-
-            if (advance.getOutstandingBalance().compareTo(BigDecimal.ZERO) == 0) {
-                advance.setStatus(SalaryAdvanceStatus.FULLY_REPAID);
-            } else if (advance.getOutstandingBalance().compareTo(BigDecimal.ZERO) > 0
-                    && advance.getStatus() == SalaryAdvanceStatus.ACTIVE) {
-                advance.setStatus(SalaryAdvanceStatus.PARTIALLY_REPAID);
-            }
-
-            salaryAdvanceRepository.save(advance);
-        }
-    }
-
-    // =========================================================
 
     @Transactional
     public PayrollPeriodDto finalizePeriod(UUID periodId, UUID currentUserId) {
@@ -2301,197 +819,9 @@ public class PayrollService {
         return toPeriodDto(period);
     }
 
-    // =========================================================
-    // SALARY ADVANCE REPAYMENT INTEGRATION
-    // =========================================================
 
-    /**
-     * Apply salary‑advance repayments for the given employee during a payroll run.
-     * This method is called inside {@link #calculatePayrollRun(UUID, UUID)} for each
-     * {@link PayrollRunEmployee}. It creates deduction line items, persists repayment
-     * records and updates the advance status and outstanding balance.
-     */
-    private void applySalaryAdvanceRepayments(PayrollRunEmployee runEmp,
-                                              PayrollRun run,
-                                              UUID tenantId) {
-        // Fetch eligible advances for the tenant
-        List<SalaryAdvance> eligibleAdvances = salaryAdvanceRepository.findEligibleForPayrollRecovery(tenantId);
-
-        // Payroll period end date determines when repayments start
-        LocalDate periodEnd = run.getPayrollPeriod().getEndDate();
-
-        for (SalaryAdvance advance : eligibleAdvances) {
-            // Only advances belonging to the current employee
-            if (!advance.getEmployee().getId().equals(runEmp.getEmployee().getId())) {
-                continue;
-            }
-            // Repayment must have started
-            if (advance.getRepaymentStartDate() == null ||
-                advance.getRepaymentStartDate().isAfter(periodEnd)) {
-                continue;
-            }
-            // Prevent duplicate deductions for the same payroll run
-            if (salaryAdvanceRepaymentRepository.existsByAdvance_IdAndPayrollRun_Id(
-                    advance.getId(), run.getId())) {
-                continue;
-            }
-
-            // Determine deduction amount – never exceed outstanding balance
-            BigDecimal installment = advance.getInstallmentAmount();
-            if (installment == null) {
-                installment = advance.getOutstandingBalance();
-            }
-            if (advance.getOutstandingBalance().compareTo(installment) < 0) {
-                installment = advance.getOutstandingBalance();
-            }
-
-            // Create payroll line item for the deduction
-            PayrollLineItem lineItem = PayrollLineItem.builder()
-                    .payrollRunEmployee(runEmp)
-                    .componentCode("SAL_ADV_DED")
-                    .componentName("Salary Advance Repayment")
-                    .type("DEDUCTION")
-                    .amount(installment)
-                    .build();
-            lineItem.setTenantId(tenantId);
-            lineItemRepository.save(lineItem);
-
-            // Update employee totals for the repayment deduction
-            runEmp.setTotalDeductions(runEmp.getTotalDeductions().add(installment));
-            runEmp.setNetSalary(runEmp.getNetSalary().subtract(installment));
-            // Persist the updated PayrollRunEmployee
-            runEmployeeRepository.save(runEmp);
-
-            // Create repayment record
-            int installmentNumber = salaryAdvanceRepaymentRepository
-                    .findByAdvance_IdAndTenantId(advance.getId(), tenantId)
-                    .size() + 1;
-
-            SalaryAdvanceRepayment repayment = SalaryAdvanceRepayment.builder()
-                    .advance(advance)
-                    .payrollRun(run)
-                    .amount(installment)
-                    .installmentNumber(installmentNumber)
-                    .deductionDate(LocalDate.now())
-                    .build();
-            repayment.setTenantId(tenantId);
-            salaryAdvanceRepaymentRepository.save(repayment);
-
-            // Update advance balance and status
-            advance.setOutstandingBalance(advance.getOutstandingBalance().subtract(installment));
-
-            if (advance.getStatus() == SalaryAdvanceStatus.APPROVED) {
-                advance.setStatus(SalaryAdvanceStatus.ACTIVE);
-            }
-
-            if (advance.getOutstandingBalance().compareTo(BigDecimal.ZERO) == 0) {
-                advance.setStatus(SalaryAdvanceStatus.FULLY_REPAID);
-            } else if (advance.getOutstandingBalance().compareTo(BigDecimal.ZERO) > 0
-                    && advance.getStatus() == SalaryAdvanceStatus.ACTIVE) {
-                advance.setStatus(SalaryAdvanceStatus.PARTIALLY_REPAID);
-            }
-
-            salaryAdvanceRepository.save(advance);
-        }
-    }
-
-    // =========================================================
     // PAYROLL ADJUSTMENTS
-    // =========================================================
-    // SALARY ADVANCE REPAYMENT INTEGRATION
-    // =========================================================
 
-    /**
-     * Apply salary‑advance repayments for the given employee during a payroll run.
-     * This method is called inside {@link #calculatePayrollRun(UUID, UUID)} for each
-     * {@link PayrollRunEmployee}. It creates deduction line items, persists repayment
-     * records and updates the advance status and outstanding balance.
-     */
-    private void applySalaryAdvanceRepayments(PayrollRunEmployee runEmp,
-                                              PayrollRun run,
-                                              UUID tenantId) {
-        // Fetch eligible advances for the tenant
-        List<SalaryAdvance> eligibleAdvances = salaryAdvanceRepository.findEligibleForPayrollRecovery(tenantId);
-
-        // Payroll period end date determines when repayments start
-        LocalDate periodEnd = run.getPayrollPeriod().getEndDate();
-
-        for (SalaryAdvance advance : eligibleAdvances) {
-            // Only advances belonging to the current employee
-            if (!advance.getEmployee().getId().equals(runEmp.getEmployee().getId())) {
-                continue;
-            }
-            // Repayment must have started
-            if (advance.getRepaymentStartDate() == null ||
-                advance.getRepaymentStartDate().isAfter(periodEnd)) {
-                continue;
-            }
-            // Prevent duplicate deductions for the same payroll run
-            if (salaryAdvanceRepaymentRepository.existsByAdvance_IdAndPayrollRun_Id(
-                    advance.getId(), run.getId())) {
-                continue;
-            }
-
-            // Determine deduction amount – never exceed outstanding balance
-            BigDecimal installment = advance.getInstallmentAmount();
-            if (installment == null) {
-                installment = advance.getOutstandingBalance();
-            }
-            if (advance.getOutstandingBalance().compareTo(installment) < 0) {
-                installment = advance.getOutstandingBalance();
-            }
-
-            // Create payroll line item for the deduction
-            PayrollLineItem lineItem = PayrollLineItem.builder()
-                    .payrollRunEmployee(runEmp)
-                    .componentCode("SAL_ADV_DED")
-                    .componentName("Salary Advance Repayment")
-                    .type("DEDUCTION")
-                    .amount(installment)
-                    .build();
-            lineItem.setTenantId(tenantId);
-            lineItemRepository.save(lineItem);
-
-            // Update employee totals for the repayment deduction
-            runEmp.setTotalDeductions(runEmp.getTotalDeductions().add(installment));
-            runEmp.setNetSalary(runEmp.getNetSalary().subtract(installment));
-            // Persist the updated PayrollRunEmployee
-            runEmployeeRepository.save(runEmp);
-
-            // Create repayment record
-            int installmentNumber = salaryAdvanceRepaymentRepository
-                    .findByAdvance_IdAndTenantId(advance.getId(), tenantId)
-                    .size() + 1;
-
-            SalaryAdvanceRepayment repayment = SalaryAdvanceRepayment.builder()
-                    .advance(advance)
-                    .payrollRun(run)
-                    .amount(installment)
-                    .installmentNumber(installmentNumber)
-                    .deductionDate(LocalDate.now())
-                    .build();
-            repayment.setTenantId(tenantId);
-            salaryAdvanceRepaymentRepository.save(repayment);
-
-            // Update advance balance and status
-            advance.setOutstandingBalance(advance.getOutstandingBalance().subtract(installment));
-
-            if (advance.getStatus() == SalaryAdvanceStatus.APPROVED) {
-                advance.setStatus(SalaryAdvanceStatus.ACTIVE);
-            }
-
-            if (advance.getOutstandingBalance().compareTo(BigDecimal.ZERO) == 0) {
-                advance.setStatus(SalaryAdvanceStatus.FULLY_REPAID);
-            } else if (advance.getOutstandingBalance().compareTo(BigDecimal.ZERO) > 0
-                    && advance.getStatus() == SalaryAdvanceStatus.ACTIVE) {
-                advance.setStatus(SalaryAdvanceStatus.PARTIALLY_REPAID);
-            }
-
-            salaryAdvanceRepository.save(advance);
-        }
-    }
-
-    // =========================================================
 
     @Transactional
     public PayrollAdjustmentDto addAdjustment(
@@ -2542,197 +872,9 @@ public class PayrollService {
         return toAdjustmentDto(adjustment);
     }
 
-    // =========================================================
-    // SALARY ADVANCE REPAYMENT INTEGRATION
-    // =========================================================
 
-    /**
-     * Apply salary‑advance repayments for the given employee during a payroll run.
-     * This method is called inside {@link #calculatePayrollRun(UUID, UUID)} for each
-     * {@link PayrollRunEmployee}. It creates deduction line items, persists repayment
-     * records and updates the advance status and outstanding balance.
-     */
-    private void applySalaryAdvanceRepayments(PayrollRunEmployee runEmp,
-                                              PayrollRun run,
-                                              UUID tenantId) {
-        // Fetch eligible advances for the tenant
-        List<SalaryAdvance> eligibleAdvances = salaryAdvanceRepository.findEligibleForPayrollRecovery(tenantId);
-
-        // Payroll period end date determines when repayments start
-        LocalDate periodEnd = run.getPayrollPeriod().getEndDate();
-
-        for (SalaryAdvance advance : eligibleAdvances) {
-            // Only advances belonging to the current employee
-            if (!advance.getEmployee().getId().equals(runEmp.getEmployee().getId())) {
-                continue;
-            }
-            // Repayment must have started
-            if (advance.getRepaymentStartDate() == null ||
-                advance.getRepaymentStartDate().isAfter(periodEnd)) {
-                continue;
-            }
-            // Prevent duplicate deductions for the same payroll run
-            if (salaryAdvanceRepaymentRepository.existsByAdvance_IdAndPayrollRun_Id(
-                    advance.getId(), run.getId())) {
-                continue;
-            }
-
-            // Determine deduction amount – never exceed outstanding balance
-            BigDecimal installment = advance.getInstallmentAmount();
-            if (installment == null) {
-                installment = advance.getOutstandingBalance();
-            }
-            if (advance.getOutstandingBalance().compareTo(installment) < 0) {
-                installment = advance.getOutstandingBalance();
-            }
-
-            // Create payroll line item for the deduction
-            PayrollLineItem lineItem = PayrollLineItem.builder()
-                    .payrollRunEmployee(runEmp)
-                    .componentCode("SAL_ADV_DED")
-                    .componentName("Salary Advance Repayment")
-                    .type("DEDUCTION")
-                    .amount(installment)
-                    .build();
-            lineItem.setTenantId(tenantId);
-            lineItemRepository.save(lineItem);
-
-            // Update employee totals for the repayment deduction
-            runEmp.setTotalDeductions(runEmp.getTotalDeductions().add(installment));
-            runEmp.setNetSalary(runEmp.getNetSalary().subtract(installment));
-            // Persist the updated PayrollRunEmployee
-            runEmployeeRepository.save(runEmp);
-
-            // Create repayment record
-            int installmentNumber = salaryAdvanceRepaymentRepository
-                    .findByAdvance_IdAndTenantId(advance.getId(), tenantId)
-                    .size() + 1;
-
-            SalaryAdvanceRepayment repayment = SalaryAdvanceRepayment.builder()
-                    .advance(advance)
-                    .payrollRun(run)
-                    .amount(installment)
-                    .installmentNumber(installmentNumber)
-                    .deductionDate(LocalDate.now())
-                    .build();
-            repayment.setTenantId(tenantId);
-            salaryAdvanceRepaymentRepository.save(repayment);
-
-            // Update advance balance and status
-            advance.setOutstandingBalance(advance.getOutstandingBalance().subtract(installment));
-
-            if (advance.getStatus() == SalaryAdvanceStatus.APPROVED) {
-                advance.setStatus(SalaryAdvanceStatus.ACTIVE);
-            }
-
-            if (advance.getOutstandingBalance().compareTo(BigDecimal.ZERO) == 0) {
-                advance.setStatus(SalaryAdvanceStatus.FULLY_REPAID);
-            } else if (advance.getOutstandingBalance().compareTo(BigDecimal.ZERO) > 0
-                    && advance.getStatus() == SalaryAdvanceStatus.ACTIVE) {
-                advance.setStatus(SalaryAdvanceStatus.PARTIALLY_REPAID);
-            }
-
-            salaryAdvanceRepository.save(advance);
-        }
-    }
-
-    // =========================================================
     // PAYSLIPS
-    // =========================================================
-    // SALARY ADVANCE REPAYMENT INTEGRATION
-    // =========================================================
 
-    /**
-     * Apply salary‑advance repayments for the given employee during a payroll run.
-     * This method is called inside {@link #calculatePayrollRun(UUID, UUID)} for each
-     * {@link PayrollRunEmployee}. It creates deduction line items, persists repayment
-     * records and updates the advance status and outstanding balance.
-     */
-    private void applySalaryAdvanceRepayments(PayrollRunEmployee runEmp,
-                                              PayrollRun run,
-                                              UUID tenantId) {
-        // Fetch eligible advances for the tenant
-        List<SalaryAdvance> eligibleAdvances = salaryAdvanceRepository.findEligibleForPayrollRecovery(tenantId);
-
-        // Payroll period end date determines when repayments start
-        LocalDate periodEnd = run.getPayrollPeriod().getEndDate();
-
-        for (SalaryAdvance advance : eligibleAdvances) {
-            // Only advances belonging to the current employee
-            if (!advance.getEmployee().getId().equals(runEmp.getEmployee().getId())) {
-                continue;
-            }
-            // Repayment must have started
-            if (advance.getRepaymentStartDate() == null ||
-                advance.getRepaymentStartDate().isAfter(periodEnd)) {
-                continue;
-            }
-            // Prevent duplicate deductions for the same payroll run
-            if (salaryAdvanceRepaymentRepository.existsByAdvance_IdAndPayrollRun_Id(
-                    advance.getId(), run.getId())) {
-                continue;
-            }
-
-            // Determine deduction amount – never exceed outstanding balance
-            BigDecimal installment = advance.getInstallmentAmount();
-            if (installment == null) {
-                installment = advance.getOutstandingBalance();
-            }
-            if (advance.getOutstandingBalance().compareTo(installment) < 0) {
-                installment = advance.getOutstandingBalance();
-            }
-
-            // Create payroll line item for the deduction
-            PayrollLineItem lineItem = PayrollLineItem.builder()
-                    .payrollRunEmployee(runEmp)
-                    .componentCode("SAL_ADV_DED")
-                    .componentName("Salary Advance Repayment")
-                    .type("DEDUCTION")
-                    .amount(installment)
-                    .build();
-            lineItem.setTenantId(tenantId);
-            lineItemRepository.save(lineItem);
-
-            // Update employee totals for the repayment deduction
-            runEmp.setTotalDeductions(runEmp.getTotalDeductions().add(installment));
-            runEmp.setNetSalary(runEmp.getNetSalary().subtract(installment));
-            // Persist the updated PayrollRunEmployee
-            runEmployeeRepository.save(runEmp);
-
-            // Create repayment record
-            int installmentNumber = salaryAdvanceRepaymentRepository
-                    .findByAdvance_IdAndTenantId(advance.getId(), tenantId)
-                    .size() + 1;
-
-            SalaryAdvanceRepayment repayment = SalaryAdvanceRepayment.builder()
-                    .advance(advance)
-                    .payrollRun(run)
-                    .amount(installment)
-                    .installmentNumber(installmentNumber)
-                    .deductionDate(LocalDate.now())
-                    .build();
-            repayment.setTenantId(tenantId);
-            salaryAdvanceRepaymentRepository.save(repayment);
-
-            // Update advance balance and status
-            advance.setOutstandingBalance(advance.getOutstandingBalance().subtract(installment));
-
-            if (advance.getStatus() == SalaryAdvanceStatus.APPROVED) {
-                advance.setStatus(SalaryAdvanceStatus.ACTIVE);
-            }
-
-            if (advance.getOutstandingBalance().compareTo(BigDecimal.ZERO) == 0) {
-                advance.setStatus(SalaryAdvanceStatus.FULLY_REPAID);
-            } else if (advance.getOutstandingBalance().compareTo(BigDecimal.ZERO) > 0
-                    && advance.getStatus() == SalaryAdvanceStatus.ACTIVE) {
-                advance.setStatus(SalaryAdvanceStatus.PARTIALLY_REPAID);
-            }
-
-            salaryAdvanceRepository.save(advance);
-        }
-    }
-
-    // =========================================================
 
     @Transactional(readOnly = true)
     public List<PayslipDto> getEmployeePayslips(UUID employeeId) {
@@ -2763,197 +905,137 @@ public class PayrollService {
         return toPayslipDto(payslip);
     }
 
-    // =========================================================
-    // SALARY ADVANCE REPAYMENT INTEGRATION
-    // =========================================================
+    @Transactional(readOnly = true)
+    public byte[] getPayslipPdf(UUID employeeId, UUID periodId) {
+        UUID tenantId = getRequiredTenantId();
 
-    /**
-     * Apply salary‑advance repayments for the given employee during a payroll run.
-     * This method is called inside {@link #calculatePayrollRun(UUID, UUID)} for each
-     * {@link PayrollRunEmployee}. It creates deduction line items, persists repayment
-     * records and updates the advance status and outstanding balance.
-     */
-    private void applySalaryAdvanceRepayments(PayrollRunEmployee runEmp,
-                                              PayrollRun run,
-                                              UUID tenantId) {
-        // Fetch eligible advances for the tenant
-        List<SalaryAdvance> eligibleAdvances = salaryAdvanceRepository.findEligibleForPayrollRecovery(tenantId);
+        Employee employee = employeeRepository.findByIdAndTenantId(employeeId, tenantId)
+                .orElseThrow(() -> new ResourceNotFoundException("Employee not found for current tenant: " + employeeId));
 
-        // Payroll period end date determines when repayments start
-        LocalDate periodEnd = run.getPayrollPeriod().getEndDate();
+        PayrollPeriod period = periodRepository.findByIdAndTenantId(periodId, tenantId)
+                .orElseThrow(() -> new ResourceNotFoundException("Payroll period not found: " + periodId));
 
-        for (SalaryAdvance advance : eligibleAdvances) {
-            // Only advances belonging to the current employee
-            if (!advance.getEmployee().getId().equals(runEmp.getEmployee().getId())) {
-                continue;
-            }
-            // Repayment must have started
-            if (advance.getRepaymentStartDate() == null ||
-                advance.getRepaymentStartDate().isAfter(periodEnd)) {
-                continue;
-            }
-            // Prevent duplicate deductions for the same payroll run
-            if (salaryAdvanceRepaymentRepository.existsByAdvance_IdAndPayrollRun_Id(
-                    advance.getId(), run.getId())) {
-                continue;
-            }
+        // 1. Check if a finalized Payslip entity exists
+        Optional<Payslip> payslipOpt = payslipRepository.findByPayrollPeriodIdAndEmployeeId(periodId, employeeId);
 
-            // Determine deduction amount – never exceed outstanding balance
-            BigDecimal installment = advance.getInstallmentAmount();
-            if (installment == null) {
-                installment = advance.getOutstandingBalance();
-            }
-            if (advance.getOutstandingBalance().compareTo(installment) < 0) {
-                installment = advance.getOutstandingBalance();
-            }
+        PayrollRunEmployee runEmp = null;
+        String payslipNumber = null;
+        String paymentStatus = null;
+        LocalDate issueDate = null;
 
-            // Create payroll line item for the deduction
-            PayrollLineItem lineItem = PayrollLineItem.builder()
-                    .payrollRunEmployee(runEmp)
-                    .componentCode("SAL_ADV_DED")
-                    .componentName("Salary Advance Repayment")
-                    .type("DEDUCTION")
-                    .amount(installment)
+        if (payslipOpt.isPresent()) {
+            Payslip payslip = payslipOpt.get();
+            runEmp = payslip.getPayrollRunEmployee();
+            payslipNumber = payslip.getPayslipNumber();
+            paymentStatus = payslip.getPaymentStatus();
+            issueDate = payslip.getIssueDate();
+        }
+
+        // 2. If not found via Payslip, find the latest PayrollRunEmployee for this period
+        if (runEmp == null) {
+            List<PayrollRun> runs = runRepository.findByPayrollPeriodIdOrderByRunNumberDesc(periodId);
+            for (PayrollRun run : runs) {
+                Optional<PayrollRunEmployee> opt = runEmployeeRepository.findByPayrollRunIdAndEmployeeId(run.getId(), employeeId);
+                if (opt.isPresent()) {
+                    runEmp = opt.get();
+                    break;
+                }
+            }
+        }
+
+        if (runEmp == null) {
+            throw new ResourceNotFoundException("No payroll record found for employee " + employeeId + " and period " + periodId);
+        }
+
+        if (payslipNumber == null) {
+            payslipNumber = String.format("PS-%d-%02d-%s",
+                    period.getYear(),
+                    period.getMonth(),
+                    employee.getEmployeeCode() != null ? employee.getEmployeeCode() : "EMP");
+        }
+        if (paymentStatus == null) {
+            paymentStatus = "PAID".equalsIgnoreCase(period.getStatus()) ? "PAID" : "UNPAID";
+        }
+        if (issueDate == null) {
+            issueDate = period.getEndDate() != null ? period.getEndDate() : LocalDate.now();
+        }
+
+        // 3. Fetch Line Items
+        List<PayrollLineItem> lineItems = lineItemRepository.findByPayrollRunEmployeeId(runEmp.getId());
+
+        List<PayslipLineItemData> earnings = new ArrayList<>();
+        List<PayslipLineItemData> deductions = new ArrayList<>();
+        List<PayslipLineItemData> employerContributions = new ArrayList<>();
+
+        for (PayrollLineItem item : lineItems) {
+            PayslipLineItemData lineDto = PayslipLineItemData.builder()
+                    .componentName(item.getComponentName())
+                    .componentCode(item.getComponentCode())
+                    .amount(item.getAmount())
                     .build();
-            lineItem.setTenantId(tenantId);
-            lineItemRepository.save(lineItem);
 
-            // Update employee totals for the repayment deduction
-            runEmp.setTotalDeductions(runEmp.getTotalDeductions().add(installment));
-            runEmp.setNetSalary(runEmp.getNetSalary().subtract(installment));
-            // Persist the updated PayrollRunEmployee
-            runEmployeeRepository.save(runEmp);
-
-            // Create repayment record
-            int installmentNumber = salaryAdvanceRepaymentRepository
-                    .findByAdvance_IdAndTenantId(advance.getId(), tenantId)
-                    .size() + 1;
-
-            SalaryAdvanceRepayment repayment = SalaryAdvanceRepayment.builder()
-                    .advance(advance)
-                    .payrollRun(run)
-                    .amount(installment)
-                    .installmentNumber(installmentNumber)
-                    .deductionDate(LocalDate.now())
-                    .build();
-            repayment.setTenantId(tenantId);
-            salaryAdvanceRepaymentRepository.save(repayment);
-
-            // Update advance balance and status
-            advance.setOutstandingBalance(advance.getOutstandingBalance().subtract(installment));
-
-            if (advance.getStatus() == SalaryAdvanceStatus.APPROVED) {
-                advance.setStatus(SalaryAdvanceStatus.ACTIVE);
+            if ("EARNING".equalsIgnoreCase(item.getType())) {
+                earnings.add(lineDto);
+            } else if ("DEDUCTION".equalsIgnoreCase(item.getType())) {
+                deductions.add(lineDto);
+            } else if ("EMPLOYER_CONTRIBUTION".equalsIgnoreCase(item.getType())) {
+                employerContributions.add(lineDto);
             }
+        }
 
-            if (advance.getOutstandingBalance().compareTo(BigDecimal.ZERO) == 0) {
-                advance.setStatus(SalaryAdvanceStatus.FULLY_REPAID);
-            } else if (advance.getOutstandingBalance().compareTo(BigDecimal.ZERO) > 0
-                    && advance.getStatus() == SalaryAdvanceStatus.ACTIVE) {
-                advance.setStatus(SalaryAdvanceStatus.PARTIALLY_REPAID);
-            }
+        // 4. Resolve Company / Tenant Name
+        String companyName = "HRMS Pro";
+        var tenantOpt = tenantRepository.findById(tenantId);
+        if (tenantOpt.isPresent()) {
+            companyName = tenantOpt.get().getName();
+        }
 
-            salaryAdvanceRepository.save(advance);
+        String monthName = java.time.Month.of(period.getMonth()).name();
+        String periodName = monthName.substring(0, 1).toUpperCase() + monthName.substring(1).toLowerCase() + " " + period.getYear();
+
+        PayslipPdfData pdfData = PayslipPdfData.builder()
+                .companyName(companyName)
+                .payslipNumber(payslipNumber)
+                .issueDate(issueDate)
+                .paymentStatus(paymentStatus)
+                .year(period.getYear())
+                .month(period.getMonth())
+                .periodName(periodName)
+                .periodStartDate(period.getStartDate())
+                .periodEndDate(period.getEndDate())
+                .employeeName((employee.getFirstName() + " " + (employee.getLastName() != null ? employee.getLastName() : "")).trim())
+                .employeeCode(employee.getEmployeeCode())
+                .designation(employee.getDesignation())
+                .departmentName(employee.getDepartment() != null ? employee.getDepartment().getName() : null)
+                .branchName(employee.getBranch() != null ? employee.getBranch().getName() : null)
+                .joiningDate(employee.getJoiningDate())
+                .panNumberMasked(employee.getPanNumberMasked())
+                .aadhaarNumberMasked(employee.getAadhaarNumberMasked())
+                .totalDays(runEmp.getTotalDays())
+                .payableDays(runEmp.getPayableDays())
+                .workedDays(runEmp.getWorkedDays())
+                .unpaidLeaveDays(runEmp.getUnpaidLeaveDays())
+                .holidaysAndWeeklyOffs(runEmp.getHolidaysAndWeeklyOffs())
+                .grossEarnings(runEmp.getGrossEarnings())
+                .totalDeductions(runEmp.getTotalDeductions())
+                .employerContributions(runEmp.getEmployerContributions())
+                .netSalary(runEmp.getNetSalary())
+                .earnings(earnings)
+                .deductions(deductions)
+                .employerContributionsList(employerContributions)
+                .build();
+
+        try {
+            return payslipPdfService.generatePayslipPdf(pdfData);
+        } catch (java.io.IOException e) {
+            log.error("Failed to generate payslip PDF for employee {} period {}", employeeId, periodId, e);
+            throw new RuntimeException("Failed to generate payslip PDF: " + e.getMessage(), e);
         }
     }
 
-    // =========================================================
+
     // DTO MAPPERS
-    // =========================================================
-    // SALARY ADVANCE REPAYMENT INTEGRATION
-    // =========================================================
 
-    /**
-     * Apply salary‑advance repayments for the given employee during a payroll run.
-     * This method is called inside {@link #calculatePayrollRun(UUID, UUID)} for each
-     * {@link PayrollRunEmployee}. It creates deduction line items, persists repayment
-     * records and updates the advance status and outstanding balance.
-     */
-    private void applySalaryAdvanceRepayments(PayrollRunEmployee runEmp,
-                                              PayrollRun run,
-                                              UUID tenantId) {
-        // Fetch eligible advances for the tenant
-        List<SalaryAdvance> eligibleAdvances = salaryAdvanceRepository.findEligibleForPayrollRecovery(tenantId);
-
-        // Payroll period end date determines when repayments start
-        LocalDate periodEnd = run.getPayrollPeriod().getEndDate();
-
-        for (SalaryAdvance advance : eligibleAdvances) {
-            // Only advances belonging to the current employee
-            if (!advance.getEmployee().getId().equals(runEmp.getEmployee().getId())) {
-                continue;
-            }
-            // Repayment must have started
-            if (advance.getRepaymentStartDate() == null ||
-                advance.getRepaymentStartDate().isAfter(periodEnd)) {
-                continue;
-            }
-            // Prevent duplicate deductions for the same payroll run
-            if (salaryAdvanceRepaymentRepository.existsByAdvance_IdAndPayrollRun_Id(
-                    advance.getId(), run.getId())) {
-                continue;
-            }
-
-            // Determine deduction amount – never exceed outstanding balance
-            BigDecimal installment = advance.getInstallmentAmount();
-            if (installment == null) {
-                installment = advance.getOutstandingBalance();
-            }
-            if (advance.getOutstandingBalance().compareTo(installment) < 0) {
-                installment = advance.getOutstandingBalance();
-            }
-
-            // Create payroll line item for the deduction
-            PayrollLineItem lineItem = PayrollLineItem.builder()
-                    .payrollRunEmployee(runEmp)
-                    .componentCode("SAL_ADV_DED")
-                    .componentName("Salary Advance Repayment")
-                    .type("DEDUCTION")
-                    .amount(installment)
-                    .build();
-            lineItem.setTenantId(tenantId);
-            lineItemRepository.save(lineItem);
-
-            // Update employee totals for the repayment deduction
-            runEmp.setTotalDeductions(runEmp.getTotalDeductions().add(installment));
-            runEmp.setNetSalary(runEmp.getNetSalary().subtract(installment));
-            // Persist the updated PayrollRunEmployee
-            runEmployeeRepository.save(runEmp);
-
-            // Create repayment record
-            int installmentNumber = salaryAdvanceRepaymentRepository
-                    .findByAdvance_IdAndTenantId(advance.getId(), tenantId)
-                    .size() + 1;
-
-            SalaryAdvanceRepayment repayment = SalaryAdvanceRepayment.builder()
-                    .advance(advance)
-                    .payrollRun(run)
-                    .amount(installment)
-                    .installmentNumber(installmentNumber)
-                    .deductionDate(LocalDate.now())
-                    .build();
-            repayment.setTenantId(tenantId);
-            salaryAdvanceRepaymentRepository.save(repayment);
-
-            // Update advance balance and status
-            advance.setOutstandingBalance(advance.getOutstandingBalance().subtract(installment));
-
-            if (advance.getStatus() == SalaryAdvanceStatus.APPROVED) {
-                advance.setStatus(SalaryAdvanceStatus.ACTIVE);
-            }
-
-            if (advance.getOutstandingBalance().compareTo(BigDecimal.ZERO) == 0) {
-                advance.setStatus(SalaryAdvanceStatus.FULLY_REPAID);
-            } else if (advance.getOutstandingBalance().compareTo(BigDecimal.ZERO) > 0
-                    && advance.getStatus() == SalaryAdvanceStatus.ACTIVE) {
-                advance.setStatus(SalaryAdvanceStatus.PARTIALLY_REPAID);
-            }
-
-            salaryAdvanceRepository.save(advance);
-        }
-    }
-
-    // =========================================================
 
     private StatutoryRuleDto toStatutoryRuleDto(StatutoryRule r) {
 

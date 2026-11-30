@@ -122,15 +122,53 @@ pm run build)
 - [x] Verified full regression test suite (mvn clean test PASSED: 46/46 clean tests)
 - [x] Created docs/PHASE_1I_PAYROLL_ENGINE.md
 
-### Phase 1J: Performance Management & Appraisals (Upcoming)
-- [ ] Goal setting and OKR tracking
-- [ ] Performance appraisal cycles and 360-degree feedback
-- [ ] Competency frameworks and ratings
-- [ ] Performance improvement plans (PIP)
+### Phase 0: Project Stabilization & Baseline Audit (COMPLETED)
+- [x] Verified repository synchronization with GitHub `main` branch (commit `af225e3ab48ef49eb59ea4065a6bfdd742f5069d`).
+- [x] Fixed Maven compiler plugin configuration in `backend/pom.xml` (moved from `<dependencies>` to `<build><plugins>`).
+- [x] Restored missing package declaration in `SalaryAdvanceRepayment.java`.
+- [x] Removed duplicate calculation loop, trailing imports, and redundant comment banners in `PayrollService.java`.
+- [x] Quarantined stale migration dumps and `.bak` files into `backend/archive/`.
+- [x] Verified clean backend compilation: `mvn compile -DskipTests` (197 source files compiled, 0 errors).
+- [x] Verified clean web frontend build: `npm run build` (`tsc -b && vite build` passing in 270ms).
+- [x] Verified clean mobile frontend typecheck: `npx tsc --noEmit` (passing in 1.2s).
+- [x] Executed backend regression test suite: 78 tests passing cleanly across 13 test suites.
+- [x] Conducted root-cause analysis on pre-existing `PayrollSerializationRollbackTest` failure (uncompiled code committed in `af225e3` with unfinished `failed_employees_json` serialization).
+- [x] Established master architectural and progress tracking documents:
+  - `docs/ARCHITECTURE_DECISIONS.md` (ADR-001 through ADR-009)
+  - `docs/TESTING_STATUS.md` (detailed test suite inventory and metrics)
+  - `docs/IMPLEMENTATION_ROADMAP.md` (master plan for Phases 1–7)
+  - `docs/PROJECT_PROGRESS.md` (updated progress log)
+
+### Phase 1: Complete Existing Backend Modules (IN PROGRESS)
+- [x] **Task 1.1 — Payroll Failure Serialization & Rollback:**
+  - Implemented `failed_employees_json` serialization via `ObjectMapper.writeValueAsString(failures)` in `PayrollService.calculatePayrollRun()`.
+  - Added `@SneakyThrows(JsonProcessingException.class)` to propagate checked exceptions to Spring's `@Transactional(rollbackFor = JsonProcessingException.class)`.
+  - Fixed test setup data integrity issues in `PayrollSerializationRollbackTest.java` (non-null `designation` and `employmentType`, removed conflicting user registration).
+  - Verified 100% test pass rate: **79/79 tests passing** across all 14 test classes.
+- [ ] **Task 1.2 — Salary Advance & Repayment Tests** (Upcoming)
+- [ ] **Task 1.3 — Payslip PDF Generation** (Upcoming)
+- [ ] **Task 1.4 — Attendance Fraud Database Verification** (Upcoming)
+- [ ] **Task 1.5 — Dashboard KPI Backend** (Upcoming)
+
+### Recruitment & Applicant Tracking Module (2026-11-27 — Source Implementation Completed, Verification Pending)
+- [x] Aligned Recruitment JPA entities (`JobRequisition`, `JobPosting`, `Candidate`, `Application`, `Interview`, `InterviewFeedback`, `Offer`) and enums strictly to existing `V25__recruitment_schema.sql` and `V26__recruitment_composite_fks.sql`
+- [x] Implemented tenant-scoped Spring Data JPA repositories with search, status/relation filtering, pagination, and duplicate detection
+- [x] Implemented 8 Recruitment services (`RecruitmentSupport`, `JobRequisitionService`, `JobPostingService`, `CandidateService`, `ApplicationService`, `InterviewService`, `InterviewFeedbackService`, `OfferService`, `RecruitmentSummaryService`) with status lifecycle validation, resume upload/download, `NotificationEvent` publishing, and structured `RECRUITMENT_AUDIT` logging
+- [x] Implemented 7 REST controllers under `/api/v1/recruitment/**` using exact V34 `PERM_recruitment:*:*` RBAC permission checks, `ApiResponse` wrappers, and OpenAPI annotations
+- [x] Implemented complete React + TypeScript Web Recruitment ATS (`web/src/services/recruitmentService.ts`, `web/src/components/recruitment/*`) with dashboard analytics, requisitions, postings, candidates + resume upload/download, applications pipeline, interviews + feedback, and offers, wired into `DashboardOverview.tsx`, `Portal.tsx`, and `NotificationInbox.tsx`
+- [x] Implemented React Native Mobile Recruitment integration (`mobile/src/services/api.ts`, `authService.ts`, `recruitmentService.ts`, `mobile/src/screens/RecruitmentScreen.tsx`, `mobile/App.tsx`) using `axios` and `expo-secure-store`
+- [?] Compilation, Flyway execution beyond `V32.9.2`, and runtime/integration tests remain pending until the dedicated testing phase.
 
 ---
 
 ## Log of Changes
+- **2026-11-19**:
+  - Executed Phase 0 Stabilization & Baseline Audit.
+  - Repaired Maven build plugin configuration and missing entity package header.
+  - Safely deduplicated `PayrollService.calculatePayrollRun()` loop without altering business logic.
+  - Successfully validated 78/78 passing backend tests across all 13 baseline modules.
+  - Verified Web and Mobile scaffolds compiling cleanly.
+  - Baseline established; project ready for Phase 1 (Complete Existing Backend Modules).
 - **2026-10-31**:
   - Initialized Git repository, configured root .gitignore, and set up master documentation files.
   - Completed Phase 1A architecture audit, Phase 1B schema refactor, Phase 1C secure JWT authentication, and Phase 1D company onboarding.

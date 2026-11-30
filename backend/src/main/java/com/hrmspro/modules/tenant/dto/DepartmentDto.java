@@ -13,6 +13,7 @@ import java.util.UUID;
 @NoArgsConstructor
 @AllArgsConstructor
 public class DepartmentDto {
+    private UUID tenantId;
     private UUID id;
     private UUID branchId;
     private String branchName;

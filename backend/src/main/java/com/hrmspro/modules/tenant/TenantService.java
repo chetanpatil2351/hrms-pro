@@ -1,5 +1,6 @@
 package com.hrmspro.modules.tenant;
 
+import com.hrmspro.common.context.TenantContext;
 import com.hrmspro.common.exception.ResourceNotFoundException;
 import com.hrmspro.config.security.JwtService;
 import com.hrmspro.modules.rbac.Role;
@@ -9,6 +10,8 @@ import com.hrmspro.modules.user.AppUser;
 import com.hrmspro.modules.user.AppUserRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -30,6 +33,7 @@ public class TenantService {
     private final TenantInvitationRepository invitationRepository;
     private final AppUserRepository userRepository;
     private final RoleRepository roleRepository;
+    private final SubscriptionService subscriptionService;
 
     private final SecureRandom secureRandom = new SecureRandom();
 
@@ -103,6 +107,19 @@ public class TenantService {
                 .build();
         membership.setTenantId(tenant.getId());
         membershipRepository.save(membership);
+
+        // 5. Provision TRIAL subscription in the same onboarding transaction (bind TenantContext for RLS)
+        UUID previousTenantId = TenantContext.getTenantId();
+        try {
+            TenantContext.setTenantId(tenant.getId());
+            subscriptionService.provisionTrialSubscription(tenant.getId());
+        } finally {
+            if (previousTenantId != null) {
+                TenantContext.setTenantId(previousTenantId);
+            } else {
+                TenantContext.clear();
+            }
+        }
 
         log.info("Tenant created successfully: {} (ID: {}) by user {}", tenant.getName(), tenant.getId(), creator.getEmail());
 
@@ -450,6 +467,88 @@ public class TenantService {
 
         membership.setStatus(status.toUpperCase());
         membershipRepository.save(membership);
+    }
+
+    @Transactional(readOnly = true)
+    public Page<MemberResponseDto> getMembers(UUID tenantId, Pageable pageable) {
+        return membershipRepository.findByTenantId(tenantId, pageable)
+                .map(this::mapToMemberResponseDto);
+    }
+
+    @Transactional
+    public MemberResponseDto updateMemberRoles(UUID tenantId, UUID membershipId, UpdateMemberRolesRequest request) {
+        TenantMembership membership = membershipRepository.findById(membershipId)
+                .filter(m -> m.getTenantId().equals(tenantId))
+                .orElseThrow(() -> new ResourceNotFoundException("Membership not found in this company"));
+
+        List<Role> roles = roleRepository.findAllById(request.getRoleIds());
+        // Verify roles belong to this tenant or are system roles
+        for (Role r : roles) {
+            if (r.getTenantId() != null && !r.getTenantId().equals(tenantId)) {
+                throw new IllegalArgumentException("Role " + r.getName() + " does not belong to this company");
+            }
+            if ("SUPER_ADMIN".equalsIgnoreCase(r.getName())) {
+                throw new AccessDeniedException("Cannot assign SUPER_ADMIN role to company members");
+            }
+        }
+
+        membership.setRoles(new HashSet<>(roles));
+        membership = membershipRepository.save(membership);
+        return mapToMemberResponseDto(membership);
+    }
+
+    @Transactional(readOnly = true)
+    public List<InvitationResponseDto> getInvitations(UUID tenantId, String status) {
+        List<TenantInvitation> list = status != null && !status.isBlank()
+                ? invitationRepository.findByTenantIdAndStatus(tenantId, status.toUpperCase())
+                : invitationRepository.findByTenantIdOrderByCreatedAtDesc(tenantId);
+
+        return list.stream()
+                .map(this::mapToInvitationDto)
+                .collect(Collectors.toList());
+    }
+
+    @Transactional
+    public void revokeInvitation(UUID tenantId, UUID invitationId) {
+        TenantInvitation invitation = invitationRepository.findByIdAndTenantId(invitationId, tenantId)
+                .orElseThrow(() -> new ResourceNotFoundException("Invitation not found in this company"));
+
+        if (!"PENDING".equalsIgnoreCase(invitation.getStatus())) {
+            throw new IllegalStateException("Only pending invitations can be revoked (Current status: " + invitation.getStatus() + ")");
+        }
+
+        invitation.setStatus("REVOKED");
+        invitationRepository.save(invitation);
+        log.info("Invitation revoked: ID {} in tenant {}", invitationId, tenantId);
+    }
+
+    private MemberResponseDto mapToMemberResponseDto(TenantMembership m) {
+        AppUser u = m.getUser();
+        List<String> roleNames = m.getRoles() != null
+                ? m.getRoles().stream().map(Role::getName).sorted().collect(Collectors.toList())
+                : Collections.emptyList();
+        List<UUID> roleIds = m.getRoles() != null
+                ? m.getRoles().stream().map(Role::getId).collect(Collectors.toList())
+                : Collections.emptyList();
+
+        return MemberResponseDto.builder()
+                .membershipId(m.getId())
+                .userId(u != null ? u.getId() : null)
+                .email(u != null ? u.getEmail() : null)
+                .firstName(u != null ? u.getFirstName() : null)
+                .lastName(u != null ? u.getLastName() : null)
+                .phone(u != null ? u.getPhone() : null)
+                .branchId(m.getBranch() != null ? m.getBranch().getId() : null)
+                .branchName(m.getBranch() != null ? m.getBranch().getName() : null)
+                .departmentId(m.getDepartment() != null ? m.getDepartment().getId() : null)
+                .departmentName(m.getDepartment() != null ? m.getDepartment().getName() : null)
+                .designation(m.getDesignation())
+                .employeeCode(m.getEmployeeCode())
+                .status(m.getStatus())
+                .roles(roleNames)
+                .roleIds(roleIds)
+                .joinedAt(m.getJoinedAt())
+                .build();
     }
 
     // --- Helpers ---

@@ -9,9 +9,17 @@ import {
   assignShift,
   bulkAssignShift,
   cancelShiftAssignment,
+  getPendingShiftChangeRequests,
+  approveShiftChangeRequest,
+  rejectShiftChangeRequest,
+  getRosters,
+  generateRoster,
+  publishRosters,
   type ShiftTemplate,
   type ShiftRequest,
   type ShiftAssignment,
+  type ShiftChangeRequestDto,
+  type RosterResponse,
 } from './services/shiftService';
 import { getEmployees, type Employee } from './services/employeeService';
 import { getBranches } from './services/employeeService';
@@ -35,7 +43,7 @@ const emptyForm: ShiftRequest = {
   breakPolicy: 'FLEXIBLE',
   breakAllowedMinutes: 60,
   weeklyOffDays: ['SUNDAY'],
-  effectiveFrom: new Date().toISOString().slice(0, 10),
+  effectiveFrom: '',
   isActive: true,
 };
 
@@ -43,19 +51,33 @@ type Props = {
   tenantName: string;
   onBack: () => void;
   onLogout: () => void;
+  embedded?: boolean;
 };
 
 export default function ShiftManagement({
   tenantName,
   onBack,
   onLogout,
+  embedded = false,
 }: Props) {
+  const [activeTab, setActiveTab] = useState<'templates' | 'requests' | 'rosters'>('templates');
   const [shifts, setShifts] = useState<ShiftTemplate[]>([]);
   const [assignments, setAssignments] = useState<ShiftAssignment[]>([]);
   const [employees, setEmployees] = useState<Employee[]>([]);
   const [branches, setBranches] = useState<{ id: string; name: string }[]>([]);
+  const [changeRequests, setChangeRequests] = useState<ShiftChangeRequestDto[]>([]);
+  const [rosters, setRosters] = useState<RosterResponse[]>([]);
+  const [rosterFrom, setRosterFrom] = useState(() => new Date().toISOString().slice(0, 10));
+  const [rosterTo, setRosterTo] = useState(() => {
+    const d = new Date();
+    d.setDate(d.getDate() + 6);
+    return d.toISOString().slice(0, 10);
+  });
 
-  const [form, setForm] = useState<ShiftRequest>(emptyForm);
+  const [form, setForm] = useState<ShiftRequest>(() => ({
+    ...emptyForm,
+    effectiveFrom: new Date().toISOString().slice(0, 10),
+  }));
   const [editingId, setEditingId] = useState<string | null>(null);
   const [showForm, setShowForm] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -65,7 +87,7 @@ export default function ShiftManagement({
   const [employeeId, setEmployeeId] = useState('');
   const [shiftId, setShiftId] = useState('');
   const [assignmentType, setAssignmentType] = useState('PERMANENT');
-  const [effectiveStart, setEffectiveStart] = useState(
+  const [effectiveStart, setEffectiveStart] = useState(() =>
     new Date().toISOString().slice(0, 10)
   );
   const [effectiveEnd, setEffectiveEnd] = useState('');
@@ -78,12 +100,14 @@ export default function ShiftManagement({
       setLoading(true);
       setError('');
 
-      const [shiftRes, assignmentRes, employeeRes, branchRes] =
+      const [shiftRes, assignmentRes, employeeRes, branchRes, reqRes, rosterRes] =
         await Promise.all([
           getShifts(0, 100),
           getShiftAssignments(0, 100),
           getEmployees('', 0, 100),
           getBranches(),
+          getPendingShiftChangeRequests(0, 50).catch(() => ({ success: false, data: null })),
+          getRosters(rosterFrom, rosterTo).catch(() => ({ success: false, data: [] as RosterResponse[] })),
         ]);
 
       if (!shiftRes.success) throw new Error(shiftRes.message);
@@ -100,6 +124,8 @@ export default function ShiftManagement({
         )
       );
       setBranches(branchRes.data || []);
+      setChangeRequests(reqRes.success && reqRes.data?.content ? reqRes.data.content : []);
+      setRosters(rosterRes.success && Array.isArray(rosterRes.data) ? rosterRes.data : []);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to load shift data');
     } finally {
@@ -108,8 +134,60 @@ export default function ShiftManagement({
   }
 
   useEffect(() => {
-    loadData();
+    void loadData();
   }, []);
+
+  async function handleReviewShiftRequest(id: string, approve: boolean) {
+    const remarks = window.prompt(approve ? 'Approval remarks (optional):' : 'Rejection reason:');
+    if (!approve && !remarks?.trim()) return;
+    try {
+      setLoading(true);
+      setError('');
+      setSuccess('');
+      const res = approve
+        ? await approveShiftChangeRequest(id, remarks || 'Approved')
+        : await rejectShiftChangeRequest(id, remarks || 'Rejected');
+      if (!res.success) throw new Error(res.message);
+      setSuccess(`Shift change request ${approve ? 'approved' : 'rejected'}.`);
+      await loadData();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to review shift change request');
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleGenerateRoster() {
+    try {
+      setLoading(true);
+      setError('');
+      setSuccess('');
+      const res = await generateRoster({ fromDate: rosterFrom, toDate: rosterTo, overwriteDrafts: true });
+      if (!res.success) throw new Error(res.message);
+      setSuccess(`Draft roster generated for ${rosterFrom} to ${rosterTo}.`);
+      await loadData();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to generate roster');
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handlePublishRoster() {
+    try {
+      setLoading(true);
+      setError('');
+      setSuccess('');
+      const res = await publishRosters(rosterFrom, rosterTo);
+      if (!res.success) throw new Error(res.message);
+      setSuccess(`Roster published for ${rosterFrom} to ${rosterTo}.`);
+      await loadData();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to publish roster');
+    } finally {
+      setLoading(false);
+    }
+  }
 
   function updateField<K extends keyof ShiftRequest>(
     field: K,
@@ -119,7 +197,7 @@ export default function ShiftManagement({
   }
 
   function openCreateForm() {
-    setForm(emptyForm);
+    setForm({ ...emptyForm, effectiveFrom: new Date().toISOString().slice(0, 10) });
     setEditingId(null);
     setShowForm(true);
     setError('');
@@ -297,28 +375,17 @@ export default function ShiftManagement({
     );
   }
 
-  return (
-    <div className="app-layout">
-      <aside className="sidebar">
-        <div className="brand">HRMS<span>Pro</span></div>
-        <p className="nav-heading">WORKSPACE</p>
-        <nav>
-          <button className="nav-item" onClick={onBack}>Employees</button>
-          <button className="nav-item active">Shifts</button>
-        </nav>
-        <div className="sidebar-bottom">
-          <div className="profile-avatar">A</div>
-          <div><strong>Administrator</strong><small>{tenantName}</small></div>
-        </div>
-      </aside>
-
-      <main className="main-content">
+  const mainContent = (
+    <>
         <header className="topbar">
           <div>
             <span className="breadcrumb">Workspace / Shifts</span>
             <h2>Shift Management</h2>
           </div>
-          <div className="top-actions">
+          <div className="top-actions" style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+            {embedded && (
+              <button type="button" className="secondary-btn" onClick={onBack}>← Back</button>
+            )}
             <button className="secondary-btn" onClick={onLogout}>Sign out</button>
             <button className="primary-btn" onClick={openCreateForm}>+ Create Shift</button>
           </div>
@@ -326,7 +393,7 @@ export default function ShiftManagement({
 
         <section className="welcome-section">
           <h1>Shift Management</h1>
-          <p>Create shift templates and manage employee schedules.</p>
+          <p>Create shift templates, manage employee schedules, review shift swaps, and publish daily rosters.</p>
         </section>
 
         {error && <div className="error-message">{error}</div>}
@@ -346,10 +413,118 @@ export default function ShiftManagement({
             <h2>{assignments.filter(a => a.status === 'ACTIVE').length}</h2>
           </div>
           <div className="stat-card">
-            <span>Available Employees</span>
-            <h2>{employees.length}</h2>
+            <span>Pending Shift Swaps</span>
+            <h2>{changeRequests.length}</h2>
           </div>
         </section>
+
+        <div className="tab-navigation" style={{ flexWrap: 'wrap' }}>
+          <button type="button" className={`tab-btn ${activeTab === 'templates' ? 'active' : ''}`} onClick={() => setActiveTab('templates')}>
+            Templates &amp; Assignments
+          </button>
+          <button type="button" className={`tab-btn ${activeTab === 'requests' ? 'active' : ''}`} onClick={() => setActiveTab('requests')}>
+            Shift Change Approvals ({changeRequests.length})
+          </button>
+          <button type="button" className={`tab-btn ${activeTab === 'rosters' ? 'active' : ''}`} onClick={() => setActiveTab('rosters')}>
+            Daily Rosters ({rosters.length})
+          </button>
+        </div>
+
+        {activeTab === 'requests' && (
+          <section className="table-card">
+            <div className="table-header">
+              <div>
+                <h3>Pending Shift Change Requests</h3>
+                <p>Approve or reject employee shift change requests via `/api/v1/shifts/change-requests`.</p>
+              </div>
+              <button className="secondary-btn" onClick={loadData} disabled={loading}>↻ Refresh</button>
+            </div>
+            {changeRequests.length === 0 ? (
+              <div className="empty-state">No pending shift change requests.</div>
+            ) : (
+              <div className="table-scroll">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>EMPLOYEE</th>
+                      <th>CURRENT SHIFT</th>
+                      <th>REQUESTED SHIFT</th>
+                      <th>EFFECTIVE DATE</th>
+                      <th>REASON</th>
+                      <th>ACTIONS</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {changeRequests.map(req => (
+                      <tr key={req.id}>
+                        <td><strong>{req.employeeName || req.employeeId}</strong></td>
+                        <td>{req.currentShiftName || '—'}</td>
+                        <td>{req.requestedShiftName || req.requestedShiftId}</td>
+                        <td>{req.requestedEffectiveDate}</td>
+                        <td>{req.reason || '—'}</td>
+                        <td>
+                          <div style={{ display: 'flex', gap: '8px' }}>
+                            <button type="button" className="primary-btn btn-sm" onClick={() => void handleReviewShiftRequest(req.id, true)}>Approve</button>
+                            <button type="button" className="danger-btn btn-sm" onClick={() => void handleReviewShiftRequest(req.id, false)}>Reject</button>
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+        )}
+
+        {activeTab === 'rosters' && (
+          <section className="table-card">
+            <div className="table-header" style={{ flexWrap: 'wrap' }}>
+              <div>
+                <h3>Roster Schedule ({rosters.length})</h3>
+                <p>Generate draft rosters from active shift assignments and publish them to employees.</p>
+              </div>
+              <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
+                <input type="date" value={rosterFrom} onChange={e => setRosterFrom(e.target.value)} aria-label="Roster from date" />
+                <input type="date" value={rosterTo} onChange={e => setRosterTo(e.target.value)} aria-label="Roster to date" />
+                <button type="button" className="secondary-btn" onClick={() => void loadData()} disabled={loading}>Load</button>
+                <button type="button" className="secondary-btn" onClick={() => void handleGenerateRoster()} disabled={loading}>Generate Draft</button>
+                <button type="button" className="primary-btn" onClick={() => void handlePublishRoster()} disabled={loading}>Publish</button>
+              </div>
+            </div>
+            {rosters.length === 0 ? (
+              <div className="empty-state">No roster entries generated for the selected date range.</div>
+            ) : (
+              <div className="table-scroll">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>DATE</th>
+                      <th>EMPLOYEE</th>
+                      <th>SHIFT</th>
+                      <th>BRANCH</th>
+                      <th>STATUS</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {rosters.map(r => (
+                      <tr key={r.id}>
+                        <td>{r.rosterDate}</td>
+                        <td>{r.employeeName} ({r.employeeCode})</td>
+                        <td>{r.isWeeklyOff ? 'Weekly Off' : `${r.shiftName || ''} (${r.shiftCode || ''})`}</td>
+                        <td>{r.branchName || '—'}</td>
+                        <td><span className="badge badge-system">{r.status}</span></td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+        )}
+
+        {activeTab === 'templates' && (
+          <>
 
         <section className="table-card">
           <div className="table-header">
@@ -573,7 +748,32 @@ export default function ShiftManagement({
             </div>
           )}
         </section>
-      </main>
+          </>
+        )}
+    </>
+  );
+
+  return (
+    <>
+      {embedded ? (
+        <div>{mainContent}</div>
+      ) : (
+        <div className="app-layout">
+          <aside className="sidebar">
+            <div className="brand">HRMS<span>Pro</span></div>
+            <p className="nav-heading">WORKSPACE</p>
+            <nav>
+              <button className="nav-item" onClick={onBack}>Employees</button>
+              <button className="nav-item active">Shifts</button>
+            </nav>
+            <div className="sidebar-bottom">
+              <div className="profile-avatar">A</div>
+              <div><strong>Administrator</strong><small>{tenantName}</small></div>
+            </div>
+          </aside>
+          <main className="main-content">{mainContent}</main>
+        </div>
+      )}
 
       {showForm && (
         <div className="modal-backdrop">
@@ -726,6 +926,6 @@ export default function ShiftManagement({
           </div>
         </div>
       )}
-    </div>
+    </>
   );
 }

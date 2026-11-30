@@ -5,6 +5,7 @@ import {
   switchTenant,
   logout,
   hasRole,
+  hasPermission,
   type TenantMembership,
 } from './services/authService';
 import {
@@ -29,7 +30,14 @@ import {
   type EmployeeDocument,
   type EmployeeAuditLog,
 } from './services/employeeService';
-import { getTodayAttendance, getAttendanceHistory, checkIn, checkOut, type AttendanceResponseDto } from './services/attendanceService';
+import {
+  getTodayAttendance,
+  getAttendanceHistory,
+  checkIn,
+  checkOut,
+  type AttendanceResponseDto,
+  type AttendancePage,
+} from './services/attendanceService';
 import './App.css';
 import ShiftManagement from './ShiftManagement';
 import PayrollManagement from './payroll/PayrollManagement';
@@ -38,7 +46,23 @@ import { BranchDepartmentView } from './components/company/BranchDepartmentView'
 import { MemberManagementView } from './components/company/MemberManagementView';
 import { RoleManagementView } from './components/rbac/RoleManagementView';
 import { MySalaryAdvancesView, AdminSalaryAdvancesView } from './components/salaryAdvance';
+import AdvancedAttendance from './components/advancedAttendance/AdvancedAttendance';
+import NotificationInbox from './components/notifications/NotificationInbox';
+import { ReportsHome } from './components/reports/ReportsHome';
+import MyLeave from './components/ess/MyLeave';
+import MyPayslip from './components/ess/MyPayslip';
+import Recruitment from './components/recruitment/Recruitment';
+import Performance from './components/performance/Performance';
+import Subscription from './components/subscription/Subscription';
+import Portal from './components/portal/Portal';
 import { MyExpensesView, AdminExpensesView } from './components/expenses';
+import { MyProfile } from './components/ess/MyProfile';
+import { MyAttendance } from './components/ess/MyAttendance';
+import DashboardOverview from './components/dashboard/DashboardOverview';
+import EmployeeDetailView from './components/employees/EmployeeDetailView';
+import AttendanceView from './components/attendance/AttendanceView';
+import NotificationBell from './components/NotificationBell';
+import { downloadCsv } from './utils/csvExport';
 
 function App() {
   const [token, setToken] = useState(() => localStorage.getItem('accessToken'));
@@ -64,13 +88,11 @@ function App() {
   const [stats, setStats] = useState<EmployeeStats | null>(null);
 
   // Profile Sub-features
-  const [todayAttendance, setTodayAttendance] = useState<any>(null);
+  const [todayAttendance, setTodayAttendance] = useState<AttendanceResponseDto | null>(null);
   const [attendanceLoading, setAttendanceLoading] = useState(false);
   const [attendanceError, setAttendanceError] = useState('');
-  const [historyData, setHistoryData] = useState<any>(null);
+  const [historyData, setHistoryData] = useState<AttendancePage | null>(null);
   const [historyLoading, setHistoryLoading] = useState(false);
-  const [historyError, setHistoryError] = useState('');
-  const [profileTab, setProfileTab] = useState<'details' | 'documents' | 'history'>('details');
   const [documents, setDocuments] = useState<EmployeeDocument[]>([]);
   const [history, setHistory] = useState<EmployeeAuditLog[]>([]);
   const [uploadDocType, setUploadDocType] = useState('RESUME');
@@ -82,15 +104,38 @@ function App() {
   const [departmentFilter, setDepartmentFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
   const [companySettingsModalOpen, setCompanySettingsModalOpen] = useState(false);
-  // State for screen navigation
-  const [screen, setScreen] = useState<
-    'login' | 'companies' | 'dashboard' | 'attendance' | 'shifts' | 'payroll' | 'salary-advances' | 'salary-advance-approvals' | 'expenses' | 'expense-approvals' | 'company' | 'members' | 'roles'
-  >(
-    token && tenantId ? 'dashboard' : 'login'
-  );
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [essTab, setEssTab] = useState<'profile' | 'attendance' | 'leave' | 'payslips'>('profile');
 
-  const isHrOrAdmin = hasRole(['ADMIN', 'HR_MANAGER']) ||
-    memberships.some(m => m.tenantId === tenantId && m.roles?.some(r => r === 'ADMIN' || r === 'HR_MANAGER'));
+  // State for screen navigation
+  type Screen =
+    | 'login'
+    | 'companies'
+    | 'dashboard'
+    | 'attendance'
+    | 'shifts'
+    | 'payroll'
+    | 'salary-advances'
+    | 'salary-advance-approvals'
+    | 'expenses'
+    | 'expense-approvals'
+    | 'company'
+    | 'members'
+    | 'roles'
+    | 'ess'
+    | 'advanced-attendance'
+    | 'reports'
+    | 'notifications'
+    | 'recruitment'
+    | 'performance'
+    | 'subscription'
+    | 'portal';
+  const [screen, setScreen] = useState<Screen>(token && tenantId ? 'dashboard' : 'login');
+
+  const adminRoles = ['ADMIN', 'COMPANY_ADMIN', 'HR_MANAGER', 'SUPER_ADMIN'];
+  const isHrOrAdmin =
+    hasRole(adminRoles) ||
+    memberships.some(m => m.tenantId === tenantId && m.roles?.some(r => adminRoles.includes(r)));
   // Attendance pagination
   const [attHistoryPage, setAttHistoryPage] = useState(0);
   const [punchLoading, setPunchLoading] = useState(false);
@@ -98,9 +143,6 @@ function App() {
 
   // GPS Attendance State
   const [gpsLoading, setGpsLoading] = useState(false);
-  const [gpsPermission, setGpsPermission] = useState<'prompt' | 'granted' | 'denied' | 'unsupported'>('prompt');
-  const [lastPosition, setLastPosition] = useState<{ latitude: number; longitude: number; accuracy: number; timestamp: number } | null>(null);
-  const [lastPunchResponse, setLastPunchResponse] = useState<AttendanceResponseDto | null>(null);
 
   const [form, setForm] = useState<CreateEmployeeRequest>({
     firstName: '',
@@ -374,7 +416,6 @@ function App() {
 
       setSelectedEmployee(response.data);
       setEditingEmployee(false);
-      setProfileTab('details');
 
       // Load documents and audit history in parallel
       loadEmployeeDocs(id);
@@ -614,14 +655,13 @@ function App() {
   async function loadAttendanceHistory(page = 0) {
     try {
       setHistoryLoading(true);
-      setHistoryError('');
       const res = await getAttendanceHistory(page, 20);
       if (res.success && res.data) {
         setHistoryData(res.data);
         setAttHistoryPage(res.data.number ?? page);
       }
     } catch (err) {
-      setHistoryError(err instanceof Error ? err.message : 'Failed to load attendance history');
+      setAttendanceError(err instanceof Error ? err.message : 'Failed to load attendance history');
     } finally {
       setHistoryLoading(false);
     }
@@ -631,7 +671,6 @@ function App() {
   function getFreshBrowserCoordinates(): Promise<GeolocationPosition> {
     return new Promise((resolve, reject) => {
       if (!navigator.geolocation) {
-        setGpsPermission('unsupported');
         reject(new Error('Geolocation is not supported by your browser'));
         return;
       }
@@ -647,19 +686,11 @@ function App() {
       navigator.geolocation.getCurrentPosition(
         (pos) => {
           setGpsLoading(false);
-          setGpsPermission('granted');
-          setLastPosition({
-            latitude: pos.coords.latitude,
-            longitude: pos.coords.longitude,
-            accuracy: pos.coords.accuracy,
-            timestamp: pos.timestamp,
-          });
           resolve(pos);
         },
         (err) => {
           setGpsLoading(false);
           if (err.code === err.PERMISSION_DENIED) {
-            setGpsPermission('denied');
             reject(new Error('Location permission denied. Please enable location access in browser settings to punch attendance.'));
           } else if (err.code === err.POSITION_UNAVAILABLE) {
             reject(new Error('GPS location unavailable. Please check that location services or GPS are turned on.'));
@@ -707,7 +738,6 @@ function App() {
 
       if (res.success) {
         setTodayAttendance(res.data);
-        setLastPunchResponse(res.data);
         setAttendanceSuccess('Check-in successful!');
         loadAttendanceHistory(0);
       } else {
@@ -754,7 +784,6 @@ function App() {
 
       if (res.success) {
         setTodayAttendance(res.data);
-        setLastPunchResponse(res.data);
         setAttendanceSuccess('Check-out successful!');
         loadAttendanceHistory(0);
       } else {
@@ -768,44 +797,18 @@ function App() {
     }
   }
 
+  function selectScreen(next: Screen) {
+    setScreen(next);
+    setMobileNavOpen(false);
+  }
+
   function navigateToAttendance() {
-    setScreen('attendance');
+    selectScreen('attendance');
     setSelectedEmployee(null);
     setAttendanceError('');
     setAttendanceSuccess('');
     loadTodayAttendance();
     loadAttendanceHistory(0);
-  }
-
-  function navigateToEmployees() {
-    setScreen('dashboard');
-    setAttendanceError('');
-    setAttendanceSuccess('');
-  }
-
-  function formatTime(isoString?: string): string {
-    if (!isoString) return '—';
-    try {
-      return new Date(isoString).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-    } catch { return '—'; }
-  }
-
-  function formatMinutes(mins?: number): string {
-    if (mins == null) return '—';
-    const h = Math.floor(mins / 60);
-    const m = mins % 60;
-    return `${h}h ${m}m`;
-  }
-
-  function getStatusLabel(status?: string): string {
-    if (!status) return 'Unknown';
-    switch (status) {
-      case 'IN_PROGRESS': return 'Checked In';
-      case 'PRESENT': return 'Present';
-      case 'HALF_DAY': return 'Half Day';
-      case 'INCOMPLETE': return 'Incomplete';
-      default: return status;
-    }
   }
 
   const updateField = (field: keyof CreateEmployeeRequest, value: string | boolean) => {
@@ -882,38 +885,70 @@ function App() {
   }
 
   return (
-    <div className="app-layout">
+    <div className="app-shell">
+      <div className="mobile-topbar">
+        <button
+          type="button"
+          className="mobile-menu-btn"
+          aria-label="Toggle navigation menu"
+          aria-expanded={mobileNavOpen}
+          onClick={() => setMobileNavOpen(v => !v)}
+        >
+          ☰ Menu
+        </button>
+        <div className="brand" style={{ padding: 0, fontSize: '19px' }}>HRMS <span>Pro</span></div>
+        <button type="button" className="secondary-btn btn-sm" onClick={handleLogout}>Logout</button>
+      </div>
+      <div
+        className={`sidebar-backdrop ${mobileNavOpen ? 'open' : ''}`}
+        onClick={() => setMobileNavOpen(false)}
+        aria-hidden="true"
+      />
+      <div className="app-layout">
         {/* Sidebar */}
-        <aside className="sidebar">
+        <aside className={`sidebar ${mobileNavOpen ? 'sidebar-open' : ''}`} aria-label="Primary Navigation">
           <div className="brand">HRMS <span>Pro</span></div>
           <div className="nav-heading" style={{ margin: '8px 0 4px', paddingLeft: '12px' }}>MAIN</div>
-          <button className={`nav-btn ${screen === 'dashboard' ? 'active' : ''}`} onClick={() => setScreen('dashboard')}>👥 Employees</button>
+          <button className={`nav-btn ${screen === 'dashboard' ? 'active' : ''}`} onClick={() => selectScreen('dashboard')}>📊 Dashboard &amp; Staff</button>
           <button className={`nav-btn ${screen === 'attendance' ? 'active' : ''}`} onClick={navigateToAttendance}>⏱️ Attendance</button>
-          <button className={`nav-btn ${screen === 'shifts' ? 'active' : ''}`} onClick={() => setScreen('shifts')}>📅 Shifts</button>
-          <button className={`nav-btn ${screen === 'payroll' ? 'active' : ''}`} onClick={() => setScreen('payroll')}>💰 Payroll</button>
-          <button className={`nav-btn ${screen === 'salary-advances' ? 'active' : ''}`} onClick={() => setScreen('salary-advances')}>💵 Salary Advances</button>
+          <button className={`nav-btn ${screen === 'shifts' ? 'active' : ''}`} onClick={() => selectScreen('shifts')}>📅 Shifts</button>
+          <button className={`nav-btn ${screen === 'payroll' ? 'active' : ''}`} onClick={() => selectScreen('payroll')}>💰 Payroll</button>
+          <button className={`nav-btn ${screen === 'salary-advances' ? 'active' : ''}`} onClick={() => selectScreen('salary-advances')}>💵 Salary Advances</button>
           {isHrOrAdmin && (
-            <button className={`nav-btn ${screen === 'salary-advance-approvals' ? 'active' : ''}`} onClick={() => setScreen('salary-advance-approvals')}>💼 Advance Approvals</button>
+            <button className={`nav-btn ${screen === 'salary-advance-approvals' ? 'active' : ''}`} onClick={() => selectScreen('salary-advance-approvals')}>💼 Advance Approvals</button>
           )}
-          <button className={`nav-btn ${screen === 'expenses' ? 'active' : ''}`} onClick={() => setScreen('expenses')}>🧾 My Expenses</button>
+          <button className={`nav-btn ${screen === 'expenses' ? 'active' : ''}`} onClick={() => selectScreen('expenses')}>🧾 My Expenses</button>
           {isHrOrAdmin && (
-            <button className={`nav-btn ${screen === 'expense-approvals' ? 'active' : ''}`} onClick={() => setScreen('expense-approvals')}>💼 Expense Management</button>
+            <button className={`nav-btn ${screen === 'expense-approvals' ? 'active' : ''}`} onClick={() => selectScreen('expense-approvals')}>💼 Expense Management</button>
           )}
-          
+
           <div className="nav-heading" style={{ margin: '16px 0 4px', paddingLeft: '12px' }}>ORGANIZATION</div>
-          <button className={`nav-btn ${screen === 'company' ? 'active' : ''}`} onClick={() => setScreen('company')}>🏢 Branches & Depts</button>
-          <button className={`nav-btn ${screen === 'members' ? 'active' : ''}`} onClick={() => setScreen('members')}>👥 Team Members</button>
-          <button className={`nav-btn ${screen === 'roles' ? 'active' : ''}`} onClick={() => setScreen('roles')}>🛡️ Roles & RBAC</button>
+          <button className={`nav-btn ${screen === 'company' ? 'active' : ''}`} onClick={() => selectScreen('company')}>🏢 Branches &amp; Depts</button>
+          <button className={`nav-btn ${screen === 'members' ? 'active' : ''}`} onClick={() => selectScreen('members')}>👥 Team Members</button>
+          <button className={`nav-btn ${screen === 'roles' ? 'active' : ''}`} onClick={() => selectScreen('roles')}>🛡️ Roles &amp; RBAC</button>
+          <button className={`nav-btn ${screen === 'ess' ? 'active' : ''}`} onClick={() => selectScreen('ess')}>👤 Self-Service (ESS)</button>
+          <button className={`nav-btn ${screen === 'advanced-attendance' ? 'active' : ''}`} onClick={() => selectScreen('advanced-attendance')}>⏰ Advanced Attendance</button>
+          <button className={`nav-btn ${screen === 'reports' ? 'active' : ''}`} onClick={() => selectScreen('reports')}>📊 Reports &amp; Analytics</button>
+          <button className={`nav-btn ${screen === 'notifications' ? 'active' : ''}`} onClick={() => selectScreen('notifications')}>🔔 Notifications</button>
+          <button className={`nav-btn ${screen === 'recruitment' ? 'active' : ''}`} onClick={() => selectScreen('recruitment')}>📋 Recruitment</button>
+          <button className={`nav-btn ${screen === 'performance' ? 'active' : ''}`} onClick={() => selectScreen('performance')}>🏆 Performance</button>
+          <button className={`nav-btn ${screen === 'subscription' ? 'active' : ''}`} onClick={() => selectScreen('subscription')}>💳 Subscription</button>
+          <button className={`nav-btn ${screen === 'portal' ? 'active' : ''}`} onClick={() => selectScreen('portal')}>📱 Web &amp; Mobile Portal</button>
         </aside>
         {/* Main content */}
         <main className="main-content">
           {screen === 'dashboard' && (
             <section className="dashboard-section">
-              <div className="topbar">
-                <h2>Dashboard</h2>
+              <div className="topbar" style={{ marginBottom: '22px' }}>
+                <div>
+                  <span className="breadcrumb">Workspace / Overview</span>
+                  <h2>Dashboard &amp; Workforce</h2>
+                </div>
                 <div className="topbar-actions">
+                  {hasPermission('PERM_notification:read') && <NotificationBell />}
                   {memberships.length > 1 && (
                     <select
+                      aria-label="Switch company"
                       className="company-select-dropdown"
                       value={tenantId || ''}
                       onChange={(e) => chooseCompany(e.target.value)}
@@ -932,22 +967,62 @@ function App() {
                   <button onClick={handleLogout} className="secondary-btn">Logout</button>
                 </div>
               </div>
-              {/* Stats and other components */}
+              <DashboardOverview
+                tenantName={tenantName}
+                isHrOrAdmin={isHrOrAdmin}
+                stats={stats}
+                onNavigate={selectScreen}
+                onAddEmployee={() => setShowForm(true)}
+              />
             </section>
           )}
-          {/* Employee List */}
-          {screen === 'dashboard' && (
-            <section className="employee-list-section">
+          {/* Employee Directory */}
+          {screen === 'dashboard' && isHrOrAdmin && (
+            <section className="table-card employee-list-section">
               <div className="list-header">
-                <h3>Employees</h3>
-                <button className="primary-btn" onClick={() => setShowForm(true)}>Add Employee</button>
+                <div>
+                  <h3>Employee Directory ({totalEmployees})</h3>
+                  <p style={{ margin: '4px 0 0', fontSize: '13px', color: '#64748b' }}>
+                    Search, filter, inspect full profiles, manage documents, and update employment status.
+                  </p>
+                </div>
+                <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    className="secondary-btn"
+                    disabled={employees.length === 0}
+                    onClick={() =>
+                      downloadCsv(
+                        'employees-directory.csv',
+                        ['Code', 'Name', 'Designation', 'Work Email', 'Branch', 'Department', 'Status', 'Joining Date'],
+                        employees.map(emp => [
+                          emp.employeeCode,
+                          emp.fullName || `${emp.firstName} ${emp.lastName}`,
+                          emp.designation,
+                          emp.workEmail || '',
+                          emp.branchName || '',
+                          emp.departmentName || '',
+                          emp.employmentStatus,
+                          emp.joiningDate,
+                        ])
+                      )
+                    }
+                  >
+                    ⬇ Export CSV
+                  </button>
+                  <button className="primary-btn" onClick={() => setShowForm(true)}>+ Add Employee</button>
+                </div>
               </div>
+
+              {error && <div className="error-message">{error}</div>}
+              {actionSuccess && <div className="success-message">{actionSuccess}</div>}
+
               {/* Filters */}
               <div className="filters">
                 <form className="search-group" onSubmit={handleSearchSubmit}>
                   <input
                     type="search"
-                    placeholder="Search..."
+                    placeholder="Search by name, code, email..."
                     value={search}
                     onChange={e => setSearch(e.target.value)}
                   />
@@ -956,6 +1031,7 @@ function App() {
                   </button>
                 </form>
                 <select
+                  aria-label="Filter by branch"
                   value={branchFilter}
                   onChange={e => handleBranchFilterChange(e.target.value)}
                   disabled={loadingOptions}
@@ -966,6 +1042,7 @@ function App() {
                   ))}
                 </select>
                 <select
+                  aria-label="Filter by department"
                   value={departmentFilter}
                   onChange={e => handleDepartmentFilterChange(e.target.value)}
                   disabled={loadingOptions}
@@ -976,45 +1053,76 @@ function App() {
                   ))}
                 </select>
                 <select
+                  aria-label="Filter by employment status"
                   value={statusFilter}
                   onChange={e => handleStatusFilterChange(e.target.value)}
                 >
                   <option value="">All Statuses</option>
                   <option value="ACTIVE">Active</option>
+                  <option value="PROBATION">Probation</option>
                   <option value="INACTIVE">Inactive</option>
+                  <option value="TERMINATED">Terminated</option>
                 </select>
               </div>
-              {/* Employee Table */}
-              <table className="employee-table">
-                <thead>
-                  <tr>
-                    <th>Name</th>
-                    <th>Designation</th>
-                    <th>Branch</th>
-                    <th>Department</th>
-                    <th>Status</th>
-                    <th>Actions</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {employees.map(emp => (
-                    <tr key={emp.id}>
-                      <td>{emp.firstName} {emp.lastName}</td>
-                      <td>{emp.designation}</td>
-                      <td>{emp.branchName}</td>
-                      <td>{emp.departmentName}</td>
-                      <td>{emp.employmentStatus}</td>
-                      <td>
-                        <button className="secondary-btn" onClick={() => openEmployeeProfile(emp.id)}>View</button>
-                        <button className="secondary-btn" onClick={() => startEditingEmployee(emp.id)}>Edit</button>
-                        <button className="secondary-btn" onClick={() => handleToggleStatus(emp.id, emp.employmentStatus)}>
-                          {emp.employmentStatus === 'ACTIVE' ? 'Deactivate' : 'Activate'}
-                        </button>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+
+              {loading && employees.length === 0 ? (
+                <div className="loading-state">Loading employees...</div>
+              ) : employees.length === 0 ? (
+                <div className="empty-state">
+                  <h3>No Employees Found</h3>
+                  <p>Try clearing search filters or add your first employee.</p>
+                </div>
+              ) : (
+                <div className="table-scroll">
+                  <table className="employee-table">
+                    <thead>
+                      <tr>
+                        <th>EMPLOYEE</th>
+                        <th>DESIGNATION</th>
+                        <th>BRANCH</th>
+                        <th>DEPARTMENT</th>
+                        <th>STATUS</th>
+                        <th>ACTIONS</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {employees.map(emp => (
+                        <tr key={emp.id}>
+                          <td>
+                            <div className="employee-cell">
+                              <div className="employee-avatar">
+                                {`${emp.firstName?.[0] || ''}${emp.lastName?.[0] || ''}`.toUpperCase() || 'EM'}
+                              </div>
+                              <div>
+                                <strong>{emp.fullName || `${emp.firstName} ${emp.lastName}`}</strong>
+                                <small>{emp.employeeCode} • {emp.workEmail || emp.personalEmail || 'No email'}</small>
+                              </div>
+                            </div>
+                          </td>
+                          <td>{emp.designation}</td>
+                          <td>{emp.branchName || '—'}</td>
+                          <td>{emp.departmentName || '—'}</td>
+                          <td>
+                            <span className={`status ${emp.employmentStatus === 'ACTIVE' ? 'active' : ''}`}>
+                              {emp.employmentStatus}
+                            </span>
+                          </td>
+                          <td>
+                            <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+                              <button className="secondary-btn btn-sm" onClick={() => openEmployeeProfile(emp.id)}>View</button>
+                              <button className="secondary-btn btn-sm" onClick={() => startEditingEmployee(emp.id)}>Edit</button>
+                              <button className="status-toggle-btn" onClick={() => handleToggleStatus(emp.id, emp.employmentStatus)}>
+                                {emp.employmentStatus === 'ACTIVE' ? 'Deactivate' : 'Activate'}
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+
               {/* Pagination */}
               {totalPages > 0 && (
                 <div className="pagination">
@@ -1043,209 +1151,206 @@ function App() {
           )}
           {/* Attendance Screen */}
           {screen === 'attendance' && (
-            <section className="attendance-section">
-              <h2>Attendance</h2>
-              {attendanceError && <div className="error-message">{attendanceError}</div>}
-              {attendanceSuccess && <div className="success-message">{attendanceSuccess}</div>}
-              <div className="today-attendance">
-                <h3>Today</h3>
-                {attendanceLoading ? (
-                  <p>Loading...</p>
-                ) : (
-                  <p>{todayAttendance ? `Status: ${todayAttendance.status}` : 'No attendance recorded'}</p>
-                )}
-                <button onClick={handleCheckIn} disabled={punchLoading}>Check In</button>
-                <button onClick={handleCheckOut} disabled={punchLoading}>Check Out</button>
-              </div>
-              <div className="attendance-history">
-                <h3>History</h3>
-                {historyLoading ? (
-                  <p>Loading history...</p>
-                ) : (
-                  <table className="history-table">
-                    <thead>
-                      <tr>
-                        <th>Date</th>
-                        <th>Check‑In</th>
-                        <th>Check‑Out</th>
-                        <th>Status</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {historyData && historyData.content && historyData.content.map((h: any) => (
-                        <tr key={h.id}>
-                          <td>{new Date(h.date).toLocaleDateString()}</td>
-                          <td>{formatTime(h.checkInTime)}</td>
-                          <td>{formatTime(h.checkOutTime)}</td>
-                          <td>{getStatusLabel(h.status)}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                )}
-                {/* Pagination for history */}
-                {historyData && historyData.totalPages > 1 && (
-                  <div className="pagination">
-                    <button
-                      className="secondary-btn"
-                      disabled={attHistoryPage === 0}
-                      onClick={() => loadAttendanceHistory(attHistoryPage - 1)}
-                    >Prev</button>
-                    <span>Page {attHistoryPage + 1} of {historyData.totalPages}</span>
-                    <button
-                      className="secondary-btn"
-                      disabled={attHistoryPage >= historyData.totalPages - 1}
-                      onClick={() => loadAttendanceHistory(attHistoryPage + 1)}
-                    >Next</button>
-                  </div>
-                )}
-              </div>
-            </section>
+            <AttendanceView
+              todayAttendance={todayAttendance}
+              attendanceLoading={attendanceLoading}
+              attendanceError={attendanceError}
+              attendanceSuccess={attendanceSuccess}
+              historyData={historyData}
+              historyLoading={historyLoading}
+              attHistoryPage={attHistoryPage}
+              punchLoading={punchLoading}
+              gpsLoading={gpsLoading}
+              onCheckIn={handleCheckIn}
+              onCheckOut={handleCheckOut}
+              onLoadHistoryPage={loadAttendanceHistory}
+              onRefresh={navigateToAttendance}
+            />
           )}
           {/* Shift Management */}
           {screen === 'shifts' && (
-            <ShiftManagement tenantName={tenantName} onBack={() => setScreen('dashboard')} onLogout={handleLogout} />
+            <ShiftManagement
+              tenantName={tenantName}
+              onBack={() => selectScreen('dashboard')}
+              onLogout={handleLogout}
+              embedded
+            />
           )}
           {/* Payroll */}
           {screen === 'payroll' && (
-            <PayrollManagement tenantName={tenantName} onBack={() => setScreen('dashboard')} onLogout={handleLogout} />
+            <PayrollManagement
+              tenantName={tenantName}
+              onBack={() => selectScreen('dashboard')}
+              onLogout={handleLogout}
+              onNavigateToAttendance={navigateToAttendance}
+              onNavigateToShifts={() => selectScreen('shifts')}
+              embedded
+            />
           )}
           {/* Company Org (Branches & Departments) */}
           {screen === 'company' && (
-            <div style={{ padding: '24px' }}>
+            <div>
               <BranchDepartmentView />
             </div>
           )}
           {/* Team Members & Invitations */}
           {screen === 'members' && (
-            <div style={{ padding: '24px' }}>
+            <div>
               <MemberManagementView />
             </div>
           )}
           {/* Roles & Permissions (RBAC) */}
           {screen === 'roles' && (
-            <div style={{ padding: '24px' }}>
-              <RoleManagementView onBack={() => setScreen('dashboard')} />
+            <div>
+              <RoleManagementView onBack={() => selectScreen('dashboard')} />
             </div>
           )}
           {/* Salary Advances (Employee View) */}
           {screen === 'salary-advances' && (
-            <div style={{ padding: '24px' }}>
+            <div>
               <MySalaryAdvancesView
-                onBack={() => setScreen('dashboard')}
-                onNavigateToAdmin={isHrOrAdmin ? () => setScreen('salary-advance-approvals') : undefined}
+                onBack={() => selectScreen('dashboard')}
+                onNavigateToAdmin={isHrOrAdmin ? () => selectScreen('salary-advance-approvals') : undefined}
               />
             </div>
           )}
           {/* Salary Advances (HR / Admin Approvals) */}
           {screen === 'salary-advance-approvals' && (
-            <div style={{ padding: '24px' }}>
+            <div>
               <AdminSalaryAdvancesView
-                onBack={() => setScreen('dashboard')}
-                onNavigateToMyAdvances={() => setScreen('salary-advances')}
+                onBack={() => selectScreen('dashboard')}
+                onNavigateToMyAdvances={() => selectScreen('salary-advances')}
               />
             </div>
           )}
           {/* Expenses & Reimbursements (Employee View) */}
           {screen === 'expenses' && (
-            <div style={{ padding: '24px' }}>
+            <div>
               <MyExpensesView
-                onBack={() => setScreen('dashboard')}
-                onNavigateToAdmin={isHrOrAdmin ? () => setScreen('expense-approvals') : undefined}
+                onBack={() => selectScreen('dashboard')}
+                onNavigateToAdmin={isHrOrAdmin ? () => selectScreen('expense-approvals') : undefined}
               />
             </div>
           )}
           {/* Expenses & Reimbursements (HR / Admin Approvals) */}
           {screen === 'expense-approvals' && (
-            <div style={{ padding: '24px' }}>
+            <div>
               <AdminExpensesView
-                onBack={() => setScreen('dashboard')}
-                onNavigateToMyExpenses={() => setScreen('expenses')}
+                onBack={() => selectScreen('dashboard')}
+                onNavigateToMyExpenses={() => selectScreen('expenses')}
               />
             </div>
           )}
-          {/* Employee Profile Modal */}
-          {selectedEmployee && (
-            <div className="modal-backdrop">
-              <div className="employee-modal">
-                <div className="modal-header">
-                  <div>
-                    <h2>{selectedEmployee.firstName} {selectedEmployee.lastName}</h2>
-                  </div>
-                  <button className="close-btn" onClick={() => setSelectedEmployee(null)}>×</button>
+          {/* Employee Self-Service */}
+          {screen === 'ess' && (
+            <div style={{ display: 'grid', gap: '20px' }}>
+              <div className="view-header" style={{ flexWrap: 'wrap', gap: '12px', marginBottom: 0 }}>
+                <div>
+                  <h2>Employee Self-Service (ESS)</h2>
+                  <p className="subtitle">Manage your profile, attendance breaks, leave applications, and payslips.</p>
                 </div>
-                {profileTab === 'details' && (
-                  <div className="profile-details">
-                    {/* Show employee details */}
-                    <p><strong>Designation:</strong> {selectedEmployee.designation}</p>
-                    <p><strong>Branch:</strong> {selectedEmployee.branchName}</p>
-                    <p><strong>Department:</strong> {selectedEmployee.departmentName}</p>
-                    <p><strong>Status:</strong> {selectedEmployee.employmentStatus}</p>
-                    <button className="secondary-btn" onClick={() => startEditingEmployee(selectedEmployee.id)}>Edit</button>
-                    <button className="secondary-btn" onClick={() => handleToggleStatus(selectedEmployee.id, selectedEmployee.employmentStatus)}>
-                      {selectedEmployee.employmentStatus === 'ACTIVE' ? 'Deactivate' : 'Activate'}
-                    </button>
-                  </div>
-                )}
-                {profileTab === 'documents' && (
-                  <div className="profile-documents">
-                    <h3>Documents</h3>
-                    {documents.length === 0 && <p>No documents uploaded.</p>}
-                    <ul>
-                      {documents.map(doc => (
-                        <li key={doc.id}>
-                          {doc.fileName} ({doc.documentType})
-                          <button className="secondary-btn" onClick={() => handleDownloadDocument(doc.id, doc.fileName)}>Download</button>
-                        </li>
-                      ))}
-                    </ul>
-                    <form onSubmit={handleUploadDocument}>
-                      <select value={uploadDocType} onChange={e => setUploadDocType(e.target.value)}>
-                        <option value="RESUME">Resume</option>
-                        <option value="OTHER">Other</option>
-                      </select>
-                      <input type="file" onChange={e => setUploadFile(e.target.files?.[0] || null)} />
-                      <button type="submit" disabled={docLoading}>Upload</button>
-                    </form>
-                  </div>
-                )}
-                {profileTab === 'history' && (
-                  <div className="profile-history">
-                    <h3>Audit History</h3>
-                    
-                    {history.length === 0 && <p>No history entries.</p>}
-                    <ul>
-                      {history.map(entry => (
-                        <li key={entry.id}>
-                          {new Date(entry.createdAt).toLocaleString()}: {entry.action}
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                )}
-                <div className="modal-tabs">
-                  <button className={profileTab === 'details' ? 'active' : ''} onClick={() => setProfileTab('details')}>Details</button>
-                  <button className={profileTab === 'documents' ? 'active' : ''} onClick={() => setProfileTab('documents')}>Documents</button>
-                  <button className={profileTab === 'history' ? 'active' : ''} onClick={() => setProfileTab('history')}>History</button>
+                <div className="header-actions" style={{ flexWrap: 'wrap' }}>
+                  <button className="secondary-btn" onClick={() => selectScreen('expenses')}>🧾 My Expenses</button>
+                  <button className="secondary-btn" onClick={() => selectScreen('salary-advances')}>💵 Salary Advances</button>
+                  <button className="secondary-btn" onClick={() => selectScreen('dashboard')}>← Back</button>
                 </div>
-                {actionSuccess && <div className="success-message">{actionSuccess}</div>}
-                {error && <div className="error-message">{error}</div>}
-                {editingEmployee && (
-                  <form className="edit-employee-form" onSubmit={handleUpdateEmployee}>
-                    {/* Similar fields as create employee, using editForm */}
-                    <label>First Name
-                      <input type="text" value={editForm?.firstName || ''} onChange={e => updateEditField('firstName', e.target.value)} />
-                    </label>
-                    <label>Last Name
-                      <input type="text" value={editForm?.lastName || ''} onChange={e => updateEditField('lastName', e.target.value)} />
-                    </label>
-                    {/* Additional fields omitted for brevity */}
-                    <button type="submit" className="primary-btn" disabled={loading}>Save</button>
-                    <button type="button" className="secondary-btn" onClick={() => setEditingEmployee(false)}>Cancel</button>
-                  </form>
-                )}
               </div>
+              <div className="tab-navigation" role="tablist" style={{ flexWrap: 'wrap', marginBottom: 0 }}>
+                <button type="button" role="tab" aria-selected={essTab === 'profile'} className={`tab-btn ${essTab === 'profile' ? 'active' : ''}`} onClick={() => setEssTab('profile')}>
+                  👤 My Profile &amp; Docs
+                </button>
+                <button type="button" role="tab" aria-selected={essTab === 'attendance'} className={`tab-btn ${essTab === 'attendance' ? 'active' : ''}`} onClick={() => setEssTab('attendance')}>
+                  ⏱️ Attendance &amp; Shift Swaps
+                </button>
+                <button type="button" role="tab" aria-selected={essTab === 'leave'} className={`tab-btn ${essTab === 'leave' ? 'active' : ''}`} onClick={() => setEssTab('leave')}>
+                  🏖️ Leave &amp; Holidays
+                </button>
+                <button type="button" role="tab" aria-selected={essTab === 'payslips'} className={`tab-btn ${essTab === 'payslips' ? 'active' : ''}`} onClick={() => setEssTab('payslips')}>
+                  📄 My Payslips
+                </button>
+              </div>
+              {essTab === 'profile' && <MyProfile />}
+              {essTab === 'attendance' && <MyAttendance />}
+              {essTab === 'leave' && <MyLeave />}
+              {essTab === 'payslips' && <MyPayslip />}
             </div>
+          )}
+          {/* Advanced Attendance */}
+          {screen === 'advanced-attendance' && (
+            <div>
+              <button className="secondary-btn" onClick={() => selectScreen('dashboard')} style={{ marginBottom: '16px' }}>← Back</button>
+              <AdvancedAttendance />
+            </div>
+          )}
+          {/* Reports & Analytics */}
+          {screen === 'reports' && (
+            <div>
+              <button className="secondary-btn" onClick={() => selectScreen('dashboard')} style={{ marginBottom: '16px' }}>← Back</button>
+              <ReportsHome />
+            </div>
+          )}
+          {/* Notifications */}
+          {screen === 'notifications' && (
+            <div>
+              <button className="secondary-btn" onClick={() => selectScreen('dashboard')} style={{ marginBottom: '16px' }}>← Back</button>
+              <NotificationInbox />
+            </div>
+          )}
+          {/* Recruitment */}
+          {screen === 'recruitment' && (
+            <div>
+              <button className="secondary-btn" onClick={() => selectScreen('dashboard')} style={{ marginBottom: '16px' }}>← Back</button>
+              <Recruitment />
+            </div>
+          )}
+          {/* Performance Management */}
+          {screen === 'performance' && (
+            <div>
+              <button className="secondary-btn" onClick={() => selectScreen('dashboard')} style={{ marginBottom: '16px' }}>← Back</button>
+              <Performance />
+            </div>
+          )}
+          {/* Subscription & Billing */}
+          {screen === 'subscription' && (
+            <div>
+              <button className="secondary-btn" onClick={() => selectScreen('dashboard')} style={{ marginBottom: '16px' }}>← Back</button>
+              <Subscription />
+            </div>
+          )}
+          {/* Web & Mobile Portal */}
+          {screen === 'portal' && (
+            <div>
+              <button className="secondary-btn" onClick={() => selectScreen('dashboard')} style={{ marginBottom: '16px' }}>← Back</button>
+              <Portal tenantName={tenantName} onNavigate={selectScreen} />
+            </div>
+          )}
+          {/* Employee Detail & Edit Modal */}
+          {selectedEmployee && (
+            <EmployeeDetailView
+              employee={selectedEmployee}
+              isHrOrAdmin={isHrOrAdmin}
+              branches={branches}
+              departments={departments}
+              documents={documents}
+              history={history}
+              loading={loading}
+              docLoading={docLoading}
+              error={error}
+              actionSuccess={actionSuccess}
+              editingEmployee={editingEmployee}
+              editForm={editForm}
+              uploadDocType={uploadDocType}
+              onClose={() => setSelectedEmployee(null)}
+              onStartEdit={startEditingEmployee}
+              onCancelEdit={() => setEditingEmployee(false)}
+              onUpdateEditField={updateEditField}
+              onSaveEdit={handleUpdateEmployee}
+              onToggleStatus={handleToggleStatus}
+              onUploadDocTypeChange={setUploadDocType}
+              onUploadFileChange={setUploadFile}
+              onUploadDocument={handleUploadDocument}
+              onDownloadDocument={handleDownloadDocument}
+            />
           )}
           {/* Create Employee Modal */}
           {showForm && (
@@ -1359,6 +1464,7 @@ function App() {
           )}
         </main>
       </div>
+    </div>
     );
 }
 

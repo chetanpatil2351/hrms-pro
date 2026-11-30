@@ -12,11 +12,9 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
-import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.time.Instant;
 import java.util.*;
 import java.util.stream.Collectors;
 
@@ -34,19 +32,17 @@ public class EmployeeService {
     private final DepartmentRepository departmentRepository;
     private final AppUserRepository userRepository;
     private final RoleRepository roleRepository;
+    private final EntitlementService entitlementService;
     private final TenantService tenantService;
+
 
     @Transactional
     public EmployeeResponseDto createEmployee(UUID tenantId, UUID actorUserId, CreateEmployeeRequest request) {
         Tenant tenant = tenantRepository.findById(tenantId)
                 .orElseThrow(() -> new ResourceNotFoundException("Tenant not found"));
 
-        // 1. Capacity Check
-        long currentCount = employeeRepository.countByTenantId(tenantId);
-        if (currentCount >= tenant.getMaxEmployees()) {
-            throw new IllegalStateException("Company employee capacity reached (" +
-                    currentCount + "/" + tenant.getMaxEmployees() + "). Please upgrade subscription plan.");
-        }
+        // 1. Capacity Check – delegated to EntitlementService for concurrency safety
+        entitlementService.checkEmployeeLimit(tenantId);
 
         // 2. Validate Branch belongs to Tenant
         Branch branch = null;
@@ -56,7 +52,7 @@ public class EmployeeService {
                     .orElseThrow(() -> new IllegalArgumentException("Branch does not belong to this company"));
         }
 
-        // 3. Validate Department belongs to Tenant and matches Branch if department is branch-scoped
+        // 3. Validate Department belongs to Tenant and matches Branch if department is branch‑scoped
         Department department = null;
         if (request.getDepartmentId() != null) {
             department = departmentRepository.findById(request.getDepartmentId())
@@ -139,10 +135,10 @@ public class EmployeeService {
         employee.setTenantId(tenantId);
         employee = employeeRepository.save(employee);
 
-        // 8. Create Audit Log
+        // 8. Audit
         recordAudit(tenantId, employee, actorUserId, "CREATED", null, null, null, "Employee record created");
 
-        // 9. Optional Account Invitation
+        // 9. Optional invitation
         if (request.isCreateAccountInvitation() && workEmail != null && linkedUser == null) {
             UUID roleId = request.getRoleId();
             if (roleId == null) {
@@ -163,28 +159,61 @@ public class EmployeeService {
         return mapToEmployeeResponse(employee);
     }
 
-
-    @Transactional(readOnly = true)
-    public Page<EmployeeResponseDto> getEmployees(
-            UUID tenantId,
-            UUID branchId,
-            UUID departmentId,
-            String employmentStatus,
-            String search,
-            Pageable pageable
-    ) {
-        String safeSearch = search == null ? "" : search.trim();
-
-        return employeeRepository.findEmployeesWithFilters(
-                tenantId,
-                branchId,
-                departmentId,
-                employmentStatus,
-                safeSearch,
-                pageable
-        ).map(this::mapToEmployeeResponse);
+    /**
+     * Update the profile of the currently authenticated employee.
+     * Only a subset of fields are allowed to be modified by the employee themselves.
+     */
+    @Transactional
+    public EmployeeResponseDto updateCurrentEmployee(UUID tenantId, UUID userId, UpdateMyProfileRequest request) {
+        Employee employee = employeeRepository.findByTenantIdAndUserId(tenantId, userId)
+                .orElseThrow(() -> new ResourceNotFoundException("No employee profile found for current user in this company"));
+        // Apply allowed updates only when the request provides a non‑null value
+        if (request.getPersonalEmail() != null) {
+            employee.setPersonalEmail(request.getPersonalEmail().trim().toLowerCase());
+        }
+        if (request.getPhone() != null) {
+            employee.setPhone(request.getPhone());
+        }
+        if (request.getAddress() != null) {
+            employee.setAddress(request.getAddress());
+        }
+        if (request.getProfilePhotoUrl() != null) {
+            employee.setProfilePhotoUrl(request.getProfilePhotoUrl());
+        }
+        if (request.getEmergencyContactName() != null) {
+            employee.setEmergencyContactName(request.getEmergencyContactName());
+        }
+        if (request.getEmergencyContactRelation() != null) {
+            employee.setEmergencyContactRelation(request.getEmergencyContactRelation());
+        }
+        if (request.getEmergencyContactPhone() != null) {
+            employee.setEmergencyContactPhone(request.getEmergencyContactPhone());
+        }
+        // Persist changes
+        employee = employeeRepository.save(employee);
+        // Audit log – self update
+        recordAudit(tenantId, employee, userId, "SELF_UPDATED", null, null, null, "Employee self‑profile updated");
+        return mapToEmployeeResponse(employee);
     }
 
+    @Transactional(readOnly = true)
+    public java.util.List<com.hrmspro.modules.employee.dto.EmployeeDocumentDto> getMyDocuments(UUID tenantId, UUID userId) {
+        Employee employee = employeeRepository.findByTenantIdAndUserId(tenantId, userId)
+                .orElseThrow(() -> new ResourceNotFoundException("No employee profile found for current user in this company"));
+        return documentRepository.findByTenantIdAndEmployeeId(tenantId, employee.getId())
+                .stream()
+                .map(this::mapToEmployeeDocumentDto)
+                .collect(Collectors.toList());
+    }
+
+    @Transactional(readOnly = true)
+    public Page<EmployeeResponseDto> getEmployees(UUID tenantId, UUID branchId, UUID departmentId,
+                                                   String employmentStatus, String search, Pageable pageable) {
+        String safeSearch = search == null ? "" : search.trim();
+        return employeeRepository.findEmployeesWithFilters(tenantId, branchId, departmentId,
+                employmentStatus, safeSearch, pageable)
+                .map(this::mapToEmployeeResponse);
+    }
 
     @Transactional(readOnly = true)
     public EmployeeResponseDto getEmployeeById(UUID tenantId, UUID employeeId) {
@@ -223,14 +252,11 @@ public class EmployeeService {
             Department dept = departmentRepository.findById(request.getDepartmentId())
                     .filter(d -> d.getTenantId().equals(tenantId))
                     .orElseThrow(() -> new IllegalArgumentException("Department does not belong to this company"));
-
             if (dept.getBranch() != null) {
                 if (branch == null) {
-                    throw new IllegalArgumentException("Selected department belongs to branch '" +
-                            dept.getBranch().getName() + "'. Please select this branch.");
+                    throw new IllegalArgumentException("Selected department belongs to branch '" + dept.getBranch().getName() + "'. Please select this branch.");
                 } else if (!dept.getBranch().getId().equals(branch.getId())) {
-                    throw new IllegalArgumentException("Selected department belongs to a different branch (" +
-                            dept.getBranch().getName() + ")");
+                    throw new IllegalArgumentException("Selected department belongs to a different branch (" + dept.getBranch().getName() + ")");
                 }
             }
             employee.setDepartment(dept);
@@ -271,7 +297,6 @@ public class EmployeeService {
 
         employee = employeeRepository.save(employee);
         recordAudit(tenantId, employee, actorUserId, "UPDATED", null, null, null, "Employee profile updated");
-
         return mapToEmployeeResponse(employee);
     }
 
@@ -301,25 +326,19 @@ public class EmployeeService {
         Employee employee = employeeRepository.findById(employeeId)
                 .filter(e -> e.getTenantId().equals(tenantId))
                 .orElseThrow(() -> new ResourceNotFoundException("Employee not found in this company"));
-
         String oldStatus = employee.getEmploymentStatus();
         employee.setEmploymentStatus(newStatus.toUpperCase());
         employee.setUpdatedBy(actorUserId);
         employee = employeeRepository.save(employee);
-
         recordAudit(tenantId, employee, actorUserId, "STATUS_CHANGED", "employmentStatus", oldStatus, newStatus, "Status updated to " + newStatus);
-
         return mapToEmployeeResponse(employee);
     }
-
-    // --- Document Management ---
 
     @Transactional
     public EmployeeDocumentDto addEmployeeDocument(UUID tenantId, UUID actorUserId, UUID employeeId, EmployeeDocumentDto request) {
         Employee employee = employeeRepository.findById(employeeId)
                 .filter(e -> e.getTenantId().equals(tenantId))
                 .orElseThrow(() -> new ResourceNotFoundException("Employee not found in this company"));
-
         EmployeeDocument document = EmployeeDocument.builder()
                 .employee(employee)
                 .documentType(request.getDocumentType().toUpperCase())
@@ -331,27 +350,23 @@ public class EmployeeService {
                 .build();
         document.setTenantId(tenantId);
         document = documentRepository.save(document);
-
         recordAudit(tenantId, employee, actorUserId, "DOCUMENT_UPLOADED", "document", null, document.getFileName(), "Document uploaded: " + document.getDocumentType());
-
         return mapToDocumentDto(document);
     }
 
     @Transactional(readOnly = true)
     public List<EmployeeDocumentDto> getEmployeeDocuments(UUID tenantId, UUID employeeId) {
-        return documentRepository.findByTenantIdAndEmployeeId(tenantId, employeeId).stream()
+        return documentRepository.findByTenantIdAndEmployeeId(tenantId, employeeId)
+                .stream()
                 .map(this::mapToDocumentDto)
                 .collect(Collectors.toList());
     }
 
     @Transactional(readOnly = true)
     public EmployeeDocument getEmployeeDocumentEntity(UUID tenantId, UUID employeeId, UUID documentId) {
-        // Explicitly verify tenant and employee existence first
         Employee employee = employeeRepository.findById(employeeId)
                 .filter(e -> e.getTenantId().equals(tenantId))
                 .orElseThrow(() -> new ResourceNotFoundException("Employee not found in this company"));
-
-        // Verify document exists, belongs to tenant and belongs to employee
         return documentRepository.findByIdAndTenantId(documentId, tenantId)
                 .filter(doc -> doc.getEmployee() != null && doc.getEmployee().getId().equals(employee.getId()))
                 .orElseThrow(() -> new ResourceNotFoundException("Document not found for this employee"));
@@ -359,18 +374,22 @@ public class EmployeeService {
 
     @Transactional(readOnly = true)
     public List<EmployeeAuditLogDto> getEmployeeHistory(UUID tenantId, UUID employeeId) {
-        return auditLogRepository.findByTenantIdAndEmployeeIdOrderByCreatedAtDesc(tenantId, employeeId).stream()
+        return auditLogRepository.findByTenantIdAndEmployeeIdOrderByCreatedAtDesc(tenantId, employeeId)
+                .stream()
                 .map(this::mapToAuditLogDto)
                 .collect(Collectors.toList());
     }
 
     // --- Helpers ---
+    private EmployeeDocumentDto mapToEmployeeDocumentDto(EmployeeDocument doc) {
+        // Reuse existing document mapping logic
+        return mapToDocumentDto(doc);
+    }
 
     private synchronized String generateUniqueEmployeeCode(UUID tenantId, String companyCode) {
         long count = employeeRepository.countByTenantId(tenantId) + 1;
         String prefix = companyCode != null ? companyCode : "EMP";
         String candidate = String.format("%s-%04d", prefix, count);
-
         int attempts = 0;
         while (employeeRepository.existsByTenantIdAndEmployeeCode(tenantId, candidate)) {
             count++;
@@ -400,7 +419,6 @@ public class EmployeeService {
 
     private String maskPan(String pan) {
         if (pan == null || pan.length() < 10) return null;
-        // Standard PAN mask: first 2 chars + 6 X's + last 2 chars (e.g. ABXXXXXX4F)
         return pan.substring(0, 2) + "XXXXXX" + pan.substring(8);
     }
 

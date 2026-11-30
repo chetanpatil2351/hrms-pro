@@ -1055,3 +1055,355 @@ td {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* ==========================================================================
+   DASHBOARD, ESS, CALENDAR, PORTAL & RESPONSIVE DESIGN (375px / 768px / Desktop)
+   ========================================================================== */
+
+.sidebar {
+  overflow-y: auto;
+  z-index: 30;
+}
+
+.mobile-topbar {
+  display: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+  background: #171d2d;
+  color: #ffffff;
+  position: sticky;
+  top: 0;
+  z-index: 25;
+}
+
+.mobile-menu-btn {
+  background: #252e44;
+  color: #ffffff;
+  border: 1px solid #333b4e;
+  border-radius: 7px;
+  padding: 7px 12px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.sidebar-backdrop {
+  display: none;
+}
+
+.dashboard-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 16px;
+}
+
+.dashboard-charts-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+  gap: 18px;
+}
+
+.detail-info-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 16px;
+}
+
+.detail-info-card {
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  padding: 16px;
+}
+
+.detail-info-card h4 {
+  margin: 0 0 12px;
+  font-size: 14px;
+  color: #0f172a;
+}
+
+.detail-dl {
+  margin: 0;
+  display: grid;
+  gap: 8px;
+}
+
+.detail-dl > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  border-bottom: 1px dashed #e2e8f0;
+  padding-bottom: 6px;
+  font-size: 13px;
+}
+
+.detail-dl dt {
+  color: #64748b;
+  font-weight: 500;
+}
+
+.detail-dl dd {
+  margin: 0;
+  color: #0f172a;
+  font-weight: 600;
+  text-align: right;
+  word-break: break-word;
+}
+
+.info-banner {
+  background: #eff6ff;
+  border: 1px solid #bfdbfe;
+  color: #1e3a8a;
+  padding: 12px 16px;
+  border-radius: 8px;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.list-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 16px;
+  flex-wrap: wrap;
+}
+
+.list-header h3 {
+  margin: 0;
+}
+
+.filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+  margin-bottom: 18px;
+}
+
+.filters select {
+  padding: 10px 12px;
+  border: 1px solid #dfe2ea;
+  border-radius: 7px;
+  background: #ffffff;
+  min-width: 150px;
+}
+
+/* Attendance Monthly Calendar */
+.calendar-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.calendar-weekday {
+  text-align: center;
+  font-size: 11px;
+  font-weight: 700;
+  color: #64748b;
+  padding: 6px 4px;
+  text-transform: uppercase;
+}
+
+.calendar-cell {
+  min-height: 74px;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  padding: 6px;
+  background: #ffffff;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.calendar-cell.empty {
+  background: #f8fafc;
+  border-style: dashed;
+}
+
+.calendar-cell.status-present {
+  background: #f0fdf4;
+  border-color: #bbf7d0;
+}
+
+.calendar-cell.status-half_day,
+.calendar-cell.status-in_progress {
+  background: #fffbeb;
+  border-color: #fde68a;
+}
+
+.calendar-cell.status-incomplete {
+  background: #fef2f2;
+  border-color: #fecaca;
+}
+
+.calendar-cell.holiday {
+  border-color: #818cf8;
+}
+
+.calendar-day-num {
+  font-size: 12px;
+  font-weight: 700;
+  color: #0f172a;
+}
+
+.calendar-tag {
+  font-size: 10px;
+  line-height: 1.2;
+  color: #334155;
+  background: rgba(255, 255, 255, 0.85);
+  border-radius: 4px;
+  padding: 2px 4px;
+  word-break: break-word;
+}
+
+.calendar-tag.holiday {
+  background: #e0e7ff;
+  color: #3730a3;
+  font-weight: 600;
+}
+
+/* Mobile & Admin Portals */
+.portal-mobile-grid {
+  display: grid;
+  grid-template-columns: minmax(290px, 375px) 1fr;
+  gap: 20px;
+  align-items: start;
+}
+
+.portal-phone-frame {
+  border: 2px solid #1e293b;
+  border-radius: 22px;
+  overflow: hidden;
+  background: #ffffff;
+  box-shadow: 0 12px 28px rgba(15, 23, 42, 0.12);
+}
+
+.portal-phone-header {
+  background: linear-gradient(135deg, #171d2d 0%, #303954 100%);
+  color: #ffffff;
+  padding: 16px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+}
+
+.portal-quick-tile {
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  padding: 12px;
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.portal-quick-tile:hover {
+  border-color: #6257e8;
+  background: #f5f7ff;
+}
+
+.portal-quick-tile span {
+  font-size: 12px;
+  color: #475569;
+}
+
+.portal-quick-tile strong {
+  font-size: 14px;
+  color: #0f172a;
+}
+
+/* Responsive Tablet (<= 1024px) */
+@media (max-width: 1024px) {
+  .mobile-topbar {
+    display: flex;
+  }
+
+  .sidebar {
+    transform: translateX(-100%);
+    transition: transform 0.22s ease;
+    width: 260px;
+  }
+
+  .sidebar.sidebar-open {
+    transform: translateX(0);
+  }
+
+  .sidebar-backdrop.open {
+    display: block;
+    position: fixed;
+    inset: 0;
+    background: rgba(15, 23, 42, 0.55);
+    z-index: 28;
+  }
+
+  .main-content {
+    margin-left: 0;
+    padding: 20px;
+  }
+
+  .portal-mobile-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* Responsive Mobile (<= 640px, including 375px viewports) */
+@media (max-width: 640px) {
+  .main-content {
+    padding: 14px 12px;
+  }
+
+  .topbar,
+  .table-header,
+  .view-header {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .topbar-actions,
+  .header-actions {
+    width: 100%;
+    flex-wrap: wrap;
+  }
+
+  .stats-grid,
+  .form-grid,
+  .dashboard-kpi-grid,
+  .dashboard-charts-grid,
+  .card-grid,
+  .roles-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .filters .search-group,
+  .filters select,
+  .employee-filters input,
+  .employee-filters select {
+    width: 100%;
+    min-width: 0;
+  }
+
+  .calendar-grid {
+    gap: 3px;
+  }
+
+  .calendar-cell {
+    min-height: 54px;
+    padding: 4px;
+  }
+
+  .employee-modal,
+  .modal-large {
+    width: 100%;
+    padding: 16px;
+  }
+
+  .payroll-subnav {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+}

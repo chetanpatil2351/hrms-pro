@@ -1,7 +1,8 @@
 package com.hrmspro.modules.auth.service;
 
 import com.hrmspro.config.security.JwtService;
-import com.hrmspro.modules.auth.dto.*;
+import com.hrmspro.modules.auth.service.LoginAttemptService;
+import com.hrmspro.modules.rbac.Permission;
 import com.hrmspro.modules.rbac.Role;
 import com.hrmspro.modules.tenant.Tenant;
 import com.hrmspro.modules.tenant.TenantMembership;
@@ -18,6 +19,13 @@ import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import com.hrmspro.modules.auth.dto.AuthResponse;
+import com.hrmspro.modules.auth.dto.LoginRequest;
+import com.hrmspro.modules.auth.dto.RegisterRequest;
+import com.hrmspro.modules.auth.dto.RefreshTokenRequest;
+import com.hrmspro.modules.auth.dto.UserProfileDto;
+import com.hrmspro.modules.auth.dto.TenantMembershipDto;
+import com.hrmspro.modules.auth.dto.*;
 
 import java.security.SecureRandom;
 import java.time.Instant;
@@ -35,6 +43,7 @@ public class AuthService {
     private final RefreshTokenRepository refreshTokenRepository;
     private final PasswordEncoder passwordEncoder;
     private final JwtService jwtService;
+    private final LoginAttemptService loginAttemptService;
 
     @Value("${app.jwt.refresh-token-expiration-ms:604800000}") // 7 days default
     private long refreshTokenExpirationMs;
@@ -78,9 +87,20 @@ public class AuthService {
         AppUser user = userRepository.findByEmail(normalizedEmail)
                 .orElseThrow(() -> new BadCredentialsException("Invalid email or password"));
 
-        if (!passwordEncoder.matches(request.getPassword(), user.getPasswordHash())) {
+        // Check account lockout
+        if (loginAttemptService.isLocked(user.getId())) {
+            // Do not expose lockout details
             throw new BadCredentialsException("Invalid email or password");
         }
+
+        if (!passwordEncoder.matches(request.getPassword(), user.getPasswordHash())) {
+            // Record failed attempt
+            loginAttemptService.recordFailure(user.getId());
+            throw new BadCredentialsException("Invalid email or password");
+        }
+
+        // Successful login – reset attempts
+        loginAttemptService.resetAttempts(user.getId());
 
         if (!Boolean.TRUE.equals(user.getIsActive())) {
             throw new BadCredentialsException("Account is disabled");
@@ -115,7 +135,10 @@ public class AuthService {
                     .orElse(null);
         }
 
-        String accessToken = jwtService.generateAccessToken(user.getId(), activeTenantId, activeMembershipId, roleNames);
+        List<String> permissionCodes = extractPermissionCodes(activeMembership);
+        String accessToken = jwtService.generateAccessToken(user.getId(), activeTenantId, activeMembershipId, roleNames, permissionCodes);
+
+
 
         // Issue new refresh token with fresh familyId
         UUID familyId = UUID.randomUUID();
@@ -223,7 +246,8 @@ public class AuthService {
                     .orElse(null);
         }
 
-        String accessToken = jwtService.generateAccessToken(user.getId(), activeTenantId, activeMembershipId, roleNames);
+        List<String> permissionCodes = extractPermissionCodes(storedToken.getMembership());
+        String accessToken = jwtService.generateAccessToken(user.getId(), activeTenantId, activeMembershipId, roleNames, permissionCodes);
 
         return AuthResponse.builder()
                 .accessToken(accessToken)
@@ -273,7 +297,8 @@ public class AuthService {
         Tenant tenant = tenantRepository.findById(targetTenantId)
                 .orElseThrow(() -> new IllegalArgumentException("Tenant not found"));
 
-        String accessToken = jwtService.generateAccessToken(user.getId(), targetTenantId, targetMembership.getId(), roleNames);
+        List<String> permissionCodes = extractPermissionCodes(targetMembership);
+        String accessToken = jwtService.generateAccessToken(user.getId(), targetTenantId, targetMembership.getId(), roleNames, permissionCodes);
 
         // Issue rotated refresh token bound to new active tenant
         UUID familyId = UUID.randomUUID();
@@ -332,6 +357,19 @@ public class AuthService {
         }
 
         return result;
+    }
+
+    private List<String> extractPermissionCodes(TenantMembership membership) {
+        if (membership == null || membership.getRoles() == null) {
+            return Collections.emptyList();
+        }
+        return membership.getRoles().stream()
+                .filter(r -> r.getPermissions() != null)
+                .flatMap(r -> r.getPermissions().stream())
+                .map(Permission::getCode)
+                .distinct()
+                .sorted()
+                .collect(Collectors.toList());
     }
 
     private String generateSecureToken() {

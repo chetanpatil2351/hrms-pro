@@ -1,8 +1,5 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
-import {
-  getMyAdvances,
-  type SalaryAdvanceResponseDto,
-} from '../../services/salaryAdvanceService';
+import { cancelAdvance } from '../../services/salaryAdvanceService';
 import { formatCurrency, formatDate } from '../../payroll/payrollUtils';
 import { SalaryAdvanceRequestModal } from './SalaryAdvanceRequestModal';
 import { SalaryAdvanceDetailModal } from './SalaryAdvanceDetailModal';
@@ -146,6 +143,23 @@ export const MySalaryAdvancesView: React.FC<MySalaryAdvancesViewProps> = ({
   const handleOpenDetail = (advance: SalaryAdvanceResponseDto) => {
     setSelectedAdvance(advance);
     setIsDetailModalOpen(true);
+  };
+
+  // Cancel a salary advance (employee only)
+  const handleCancel = async (id: string) => {
+    try {
+      setLoading(true);
+      const res = await cancelAdvance(id);
+      if (!res.success) {
+        throw new Error(res.message || 'Cancellation failed');
+      }
+      setSuccessMessage('Salary advance cancelled successfully');
+      await loadData();
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Unable to cancel advance');
+    } finally {
+      setLoading(false);
+    }
   };
 
   return (
@@ -333,6 +347,15 @@ export const MySalaryAdvancesView: React.FC<MySalaryAdvancesViewProps> = ({
                       >
                         View Details
                       </button>
+                      {advance.status === 'REQUESTED' && (
+                        <button
+                          className="sa-action-btn cancel-btn"
+                          onClick={() => handleCancel(advance.id)}
+                          style={{ marginLeft: '8px' }}
+                        >
+                          Cancel
+                        </button>
+                      )}
                     </td>
                   </tr>
                 ))}

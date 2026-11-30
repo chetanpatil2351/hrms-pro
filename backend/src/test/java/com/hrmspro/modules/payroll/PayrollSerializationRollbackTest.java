@@ -8,8 +8,6 @@ import com.hrmspro.modules.auth.dto.UserProfileDto;
 import com.hrmspro.modules.auth.service.AuthService;
 import com.hrmspro.modules.employee.Employee;
 import com.hrmspro.modules.employee.EmployeeRepository;
-import com.hrmspro.modules.employee.dto.CreateEmployeeRequest;
-import com.hrmspro.modules.employee.dto.EmployeeResponseDto;
 import com.hrmspro.modules.payroll.dto.PayrollPeriodDto;
 import com.hrmspro.modules.tenant.TenantService;
 import com.hrmspro.modules.tenant.dto.BranchDto;
@@ -22,7 +20,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Primary;
-import org.springframework.context.annotation.TestConfiguration;
+import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -51,6 +49,9 @@ public class PayrollSerializationRollbackTest {
     @Autowired
     private PayrollRunRepository runRepository;
 
+    @Autowired
+    private jakarta.persistence.EntityManager entityManager;
+
     private UUID adminUserId;
     private UUID tenantId;
     private Employee testEmployee;
@@ -78,25 +79,14 @@ public class PayrollSerializationRollbackTest {
         tenantId = tenant.getId();
         TenantContext.setTenantId(tenantId);
 
-        // 3. Create a branch (required for tenant)
-        tenantService.createBranch(tenantId, BranchDto.builder()
-                .name("HQ Branch")
-                .code("HQ-" + unique)
-                .build());
-
-        // 4. Create an employee – we will NOT assign a salary structure, so calculation will fail
-        EmployeeResponseDto empDto = authService.register(RegisterRequest.builder()
-                .email("dummy." + unique + "@acme.com")
-                .password("Password@123")
-                .firstName("John")
-                .lastName("Doe")
-                .build()); // using authService just to get a user; create employee via repository directly
-        // For simplicity, directly persist employee with minimal required fields
+        // 3. Create an employee – we will NOT assign a salary structure, so calculation will fail
         Employee emp = new Employee();
         emp.setTenantId(tenantId);
         emp.setEmployeeCode("E001");
         emp.setFirstName("John");
         emp.setLastName("Doe");
+        emp.setDesignation("Software Engineer");
+        emp.setEmploymentType("FULL_TIME");
         emp.setEmploymentStatus("ACTIVE");
         emp.setJoiningDate(java.time.LocalDate.of(2026, 1, 1));
         emp = employeeRepository.save(emp);
@@ -112,10 +102,15 @@ public class PayrollSerializationRollbackTest {
                 .month(1)
                 .build());
 
-        // Expect JsonProcessingException due to faulty ObjectMapper (provided by TestConfiguration below)
-        assertThrows(JsonProcessingException.class, () -> {
+        // Expect JsonProcessingException (or UndeclaredThrowableException from proxy) due to faulty ObjectMapper
+        Throwable thrown = assertThrows(Throwable.class, () -> {
             payrollService.calculatePayrollRun(period.getId(), adminUserId);
         });
+        assertThat(thrown.getCause() != null ? thrown.getCause() : thrown)
+                .isInstanceOf(JsonProcessingException.class);
+
+        // Evict persistence context session cache to verify actual uncommitted persistence state
+        entityManager.clear();
 
         // Verify that no PayrollRun was persisted for this period (transaction rolled back)
         assertThat(runRepository.findByPayrollPeriodIdOrderByRunNumberDesc(period.getId()))

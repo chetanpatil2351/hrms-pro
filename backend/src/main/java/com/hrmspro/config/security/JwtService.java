@@ -36,6 +36,10 @@ public class JwtService {
     }
 
     public String generateAccessToken(UUID userId, UUID tenantId, UUID membershipId, List<String> roles) {
+        return generateAccessToken(userId, tenantId, membershipId, roles, Collections.emptyList());
+    }
+
+    public String generateAccessToken(UUID userId, UUID tenantId, UUID membershipId, List<String> roles, List<String> permissions) {
         Instant now = Instant.now();
         Instant expiry = now.plusMillis(accessTokenExpirationMs);
 
@@ -44,7 +48,11 @@ public class JwtService {
                 .subject(userId.toString())
                 .issuedAt(Date.from(now))
                 .expiration(Date.from(expiry))
-                .claim("roles", roles);
+                .claim("roles", roles != null ? roles : Collections.emptyList());
+
+        if (permissions != null && !permissions.isEmpty()) {
+            builder.claim("permissions", permissions);
+        }
 
         if (tenantId != null) {
             builder.claim("tenant_id", tenantId.toString());

@@ -396,6 +396,14 @@ public class AttendanceService {
         return mapToResponseDto(record);
     }
 
+    @Transactional(readOnly = true)
+    public List<AttendanceResponseDto> getAttendanceRecords(UUID tenantId, LocalDate startDate, LocalDate endDate) {
+        return recordRepository.findAttendanceWithFilters(tenantId, null, null, startDate, endDate, Pageable.unpaged())
+                .getContent().stream()
+                .map(this::mapToResponseDto)
+                .collect(Collectors.toList());
+    }
+
     // --- Correction Requests ---
 
     @Transactional

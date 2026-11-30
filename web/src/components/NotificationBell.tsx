@@ -1,4 +1,3 @@
-// Updated NotificationBell with proper error handling and unread refresh
 import { useEffect, useRef, useState } from 'react';
 import { Bell } from 'lucide-react';
 import {
@@ -7,39 +6,45 @@ import {
   markAsRead,
   markAllAsRead,
   deleteNotification,
+  type NotificationResponseDto,
 } from '../services/notificationService';
 import { hasPermission } from '../services/authService';
+
+function isNotificationUnread(notification: NotificationResponseDto): boolean {
+  const isRead = notification.read ?? notification.isRead ?? false;
+  return !isRead;
+}
 
 export default function NotificationBell() {
   const [open, setOpen] = useState(false);
   const [unread, setUnread] = useState(0);
-  const [list, setList] = useState([]);
+  const [list, setList] = useState<NotificationResponseDto[]>([]);
   const dropdownRef = useRef<HTMLDivElement>(null);
+  const canReadNotifications = hasPermission('PERM_notification:read');
 
   const loadUnread = async () => {
     try {
       const { data } = await getUnreadCount();
-      setUnread(data.count);
+      setUnread(data?.count ?? data?.unreadCount ?? 0);
     } catch (e) {
       console.error('Unread count error:', e);
-      alert('Failed to load unread notification count');
     }
   };
 
   const loadLatest = async () => {
     try {
       const { data } = await getMyNotifications(0, 5);
-      setList(data.content);
+      setList(data?.content || []);
     } catch (e) {
       console.error('Load latest notifications error:', e);
-      alert('Failed to load notifications');
       setList([]);
     }
   };
 
   const toggle = async () => {
-    setOpen(!open);
-    if (!open) {
+    const nextOpen = !open;
+    setOpen(nextOpen);
+    if (nextOpen) {
       await loadLatest();
       await loadUnread();
     }
@@ -49,19 +54,21 @@ export default function NotificationBell() {
     try {
       await markAllAsRead();
       await loadUnread();
-      setList((prev) => prev.map((n) => ({ ...n, unread: false })));
+      const now = new Date().toISOString();
+      setList((prev) => prev.map((n) => ({ ...n, read: true, isRead: true, readAt: now })));
     } catch (e) {
       console.error('Mark all read error:', e);
       alert('Failed to mark all as read');
     }
   };
 
-  const handleMarkOne = async (id) => {
+  const handleMarkOne = async (id: string) => {
     try {
       await markAsRead(id);
       await loadUnread();
+      const now = new Date().toISOString();
       setList((prev) =>
-        prev.map((n) => (n.id === id ? { ...n, unread: false, readAt: new Date().toISOString() } : n))
+        prev.map((n) => (n.id === id ? { ...n, read: true, isRead: true, readAt: now } : n))
       );
     } catch (e) {
       console.error('Mark one read error:', e);
@@ -69,7 +76,7 @@ export default function NotificationBell() {
     }
   };
 
-  const handleDelete = async (id) => {
+  const handleDelete = async (id: string) => {
     try {
       await deleteNotification(id);
       await loadUnread();
@@ -82,18 +89,19 @@ export default function NotificationBell() {
 
   // close when clicking outside
   useEffect(() => {
-    const onClickOutside = (e) => {
-      if (dropdownRef.current && !dropdownRef.current.contains(e.target)) {
+    const onClickOutside = (e: MouseEvent) => {
+      if (dropdownRef.current && e.target instanceof Node && !dropdownRef.current.contains(e.target)) {
         setOpen(false);
       }
     };
     document.addEventListener('mousedown', onClickOutside);
-    // initial load
-    loadUnread();
+    if (canReadNotifications) {
+      void loadUnread();
+    }
     return () => document.removeEventListener('mousedown', onClickOutside);
-  }, []);
+  }, [canReadNotifications]);
 
-  if (!hasPermission('PERM_notification:read')) return null;
+  if (!canReadNotifications) return null;
 
   return (
     <div className="relative" ref={dropdownRef}>
@@ -127,25 +135,28 @@ export default function NotificationBell() {
             {list.length === 0 && (
               <div className="px-4 py-6 text-center text-sm text-gray-500">No notifications</div>
             )}
-            {list.map((n) => (
-              <div
-                key={n.id}
-                className={`px-4 py-3 text-sm transition-colors hover:bg-gray-50 ${n.unread ? 'bg-blue-50' : 'bg-white'}`}
-              >
-                <p className={n.unread ? 'font-semibold text-gray-900' : 'text-gray-600'}>{n.title}</p>
-                <p className="text-xs text-gray-400 mt-1">{n.message}</p>
-                <div className="mt-2 flex space-x-3 text-xs">
-                  {n.unread && (
-                    <button onClick={() => handleMarkOne(n.id)} className="text-blue-600 hover:underline">
-                      Mark as read
+            {list.map((n) => {
+              const itemUnread = isNotificationUnread(n);
+              return (
+                <div
+                  key={n.id}
+                  className={`px-4 py-3 text-sm transition-colors hover:bg-gray-50 ${itemUnread ? 'bg-blue-50' : 'bg-white'}`}
+                >
+                  <p className={itemUnread ? 'font-semibold text-gray-900' : 'text-gray-600'}>{n.title}</p>
+                  <p className="text-xs text-gray-400 mt-1">{n.message}</p>
+                  <div className="mt-2 flex space-x-3 text-xs">
+                    {itemUnread && (
+                      <button onClick={() => handleMarkOne(n.id)} className="text-blue-600 hover:underline">
+                        Mark as read
+                      </button>
+                    )}
+                    <button onClick={() => handleDelete(n.id)} className="text-red-600 hover:underline">
+                      Delete
                     </button>
-                  )}
-                  <button onClick={() => handleDelete(n.id)} className="text-red-600 hover:underline">
-                    Delete
-                  </button>
+                  </div>
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </div>
       )}

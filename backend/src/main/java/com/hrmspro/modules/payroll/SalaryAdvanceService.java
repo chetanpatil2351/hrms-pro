@@ -119,6 +119,13 @@ public class SalaryAdvanceService {
         UUID tenantId = TenantContext.getTenantId();
         var advance = salaryAdvanceRepository.findByIdAndTenantId(advanceId, tenantId)
                 .orElseThrow(() -> new ResourceNotFoundException("Salary advance not found"));
+        // Prevent self‑approval: employee cannot approve their own request.
+        var approverAppUser = userPrincipalHelper.getAppUser(principal);
+        var approverEmployee = employeeRepository.findByTenantIdAndUserId(tenantId, approverAppUser.getId())
+                .orElseThrow(() -> new ResourceNotFoundException("Approver employee not found"));
+        if (advance.getEmployee().getId().equals(approverEmployee.getId())) {
+            throw new AccessDeniedException("Employees cannot approve their own salary advance");
+        }
         if (!SalaryAdvanceStatus.REQUESTED.equals(advance.getStatus())) {
             throw new IllegalStateException("Only REQUESTED advances can be approved");
         }
@@ -154,6 +161,37 @@ public class SalaryAdvanceService {
         advance.setApprovedBy(null);
         advance.setDecisionDate(Instant.now());
         advance.setStatus(SalaryAdvanceStatus.REJECTED);
+        salaryAdvanceRepository.save(advance);
+        return toDto(advance);
+    }
+
+    /**
+     * Cancel a salary advance request. Allowed only for REQUESTED advances.
+     * Accessible by the requesting employee or admin/HR.
+     */
+    @Transactional
+    public SalaryAdvanceResponseDto cancelAdvance(UUID advanceId, UserPrincipal principal) {
+        UUID tenantId = TenantContext.getTenantId();
+        var advance = salaryAdvanceRepository.findByIdAndTenantId(advanceId, tenantId)
+                .orElseThrow(() -> new ResourceNotFoundException("Salary advance not found"));
+        // Ownership / role check
+        var appUser = userPrincipalHelper.getAppUser(principal);
+        if (principal.getAuthorities().stream().anyMatch(a -> a.getAuthority().equals("EMPLOYEE"))) {
+            if (!advance.getEmployee().getUser().getId().equals(appUser.getId())) {
+                throw new AccessDeniedException("Employees can only cancel their own salary advances");
+            }
+        }
+        // Only REQUESTED advances can be cancelled
+        if (!SalaryAdvanceStatus.REQUESTED.equals(advance.getStatus())) {
+            throw new IllegalStateException("Only REQUESTED advances can be cancelled");
+        }
+        // Transition to CANCELLED and clear fields
+        advance.setStatus(SalaryAdvanceStatus.CANCELLED);
+        advance.setDecisionDate(Instant.now());
+        advance.setApprovedBy(null);
+        advance.setApprovedAmount(BigDecimal.ZERO);
+        advance.setInstallmentAmount(BigDecimal.ZERO);
+        advance.setOutstandingBalance(BigDecimal.ZERO);
         salaryAdvanceRepository.save(advance);
         return toDto(advance);
     }

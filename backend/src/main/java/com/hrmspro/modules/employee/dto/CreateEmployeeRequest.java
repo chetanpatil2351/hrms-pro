@@ -67,4 +67,39 @@ public class CreateEmployeeRequest {
     // Account creation / linking
     private boolean createAccountInvitation;
     private UUID roleId;
+
+    // --- Manual Builder for compatibility with Java 21 ---
+    public static Builder builder() {
+        return new Builder();
+    }
+
+    public static class Builder {
+        private final CreateEmployeeRequest instance = new CreateEmployeeRequest();
+        public Builder firstName(String firstName) { instance.setFirstName(firstName); return this; }
+        public Builder middleName(String middleName) { instance.setMiddleName(middleName); return this; }
+        public Builder lastName(String lastName) { instance.setLastName(lastName); return this; }
+        public Builder dateOfBirth(LocalDate date) { instance.setDateOfBirth(date); return this; }
+        public Builder gender(String gender) { instance.setGender(gender); return this; }
+        public Builder personalEmail(String email) { instance.setPersonalEmail(email); return this; }
+        public Builder workEmail(String email) { instance.setWorkEmail(email); return this; }
+        public Builder phone(String phone) { instance.setPhone(phone); return this; }
+        public Builder address(String address) { instance.setAddress(address); return this; }
+        public Builder profilePhotoUrl(String url) { instance.setProfilePhotoUrl(url); return this; }
+        public Builder joiningDate(LocalDate date) { instance.setJoiningDate(date); return this; }
+        public Builder employmentType(String type) { instance.setEmploymentType(type); return this; }
+        public Builder designation(String des) { instance.setDesignation(des); return this; }
+        public Builder branchId(UUID id) { instance.setBranchId(id); return this; }
+        public Builder departmentId(UUID id) { instance.setDepartmentId(id); return this; }
+        public Builder reportingManagerId(UUID id) { instance.setReportingManagerId(id); return this; }
+        public Builder probationEndDate(LocalDate date) { instance.setProbationEndDate(date); return this; }
+        public Builder employeeCode(String code) { instance.setEmployeeCode(code); return this; }
+        public Builder emergencyContactName(String name) { instance.setEmergencyContactName(name); return this; }
+        public Builder emergencyContactRelation(String rel) { instance.setEmergencyContactRelation(rel); return this; }
+        public Builder emergencyContactPhone(String phone) { instance.setEmergencyContactPhone(phone); return this; }
+        public Builder panNumber(String pan) { instance.setPanNumber(pan); return this; }
+        public Builder aadhaarNumber(String aadh) { instance.setAadhaarNumber(aadh); return this; }
+        public Builder createAccountInvitation(boolean flag) { instance.setCreateAccountInvitation(flag); return this; }
+        public Builder roleId(UUID id) { instance.setRoleId(id); return this; }
+        public CreateEmployeeRequest build() { return instance; }
+    }
 }

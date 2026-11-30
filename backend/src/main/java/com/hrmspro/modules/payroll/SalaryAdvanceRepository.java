@@ -48,7 +48,8 @@ public interface SalaryAdvanceRepository extends JpaRepository<SalaryAdvance, UU
     @Query("SELECT s FROM SalaryAdvance s " +
             "WHERE s.tenantId = :tenantId " +
             "AND (s.status = com.hrmspro.modules.payroll.entity.SalaryAdvanceStatus.APPROVED " +
-            "OR s.status = com.hrmspro.modules.payroll.entity.SalaryAdvanceStatus.ACTIVE) " +
+            "OR s.status = com.hrmspro.modules.payroll.entity.SalaryAdvanceStatus.ACTIVE " +
+            "OR s.status = com.hrmspro.modules.payroll.entity.SalaryAdvanceStatus.PARTIALLY_REPAID) " +
             "AND s.outstandingBalance > 0")
     List<SalaryAdvance> findEligibleForPayrollRecovery(@Param("tenantId") UUID tenantId);
 }

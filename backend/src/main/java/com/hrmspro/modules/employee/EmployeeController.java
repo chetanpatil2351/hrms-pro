@@ -95,6 +95,27 @@ public class EmployeeController {
         return ResponseEntity.ok(ApiResponse.success(response, "Self employee profile retrieved"));
     }
 
+    @PatchMapping("/me")
+    @PreAuthorize("hasRole('EMPLOYEE')")
+    @Operation(summary = "Update current employee's own profile (self‑service)")
+    public ResponseEntity<ApiResponse<EmployeeResponseDto>> updateMyProfile(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @Valid @RequestBody com.hrmspro.modules.employee.dto.UpdateMyProfileRequest request
+    ) {
+        EmployeeResponseDto response = employeeService.updateCurrentEmployee(principal.getTenantId(), principal.getUserId(), request);
+        return ResponseEntity.ok(ApiResponse.success(response, "Self profile updated"));
+    }
+
+    @GetMapping("/me/documents")
+    @PreAuthorize("hasRole('EMPLOYEE')")
+    @Operation(summary = "List current employee's documents")
+    public ResponseEntity<ApiResponse<java.util.List<com.hrmspro.modules.employee.dto.EmployeeDocumentDto>>> getMyDocuments(
+            @AuthenticationPrincipal UserPrincipal principal
+    ) {
+        java.util.List<com.hrmspro.modules.employee.dto.EmployeeDocumentDto> response = employeeService.getMyDocuments(principal.getTenantId(), principal.getUserId());
+        return ResponseEntity.ok(ApiResponse.success(response, "Employee documents retrieved"));
+    }
+
     @GetMapping("/{id}")
     @PreAuthorize("hasRole('COMPANY_ADMIN') or hasRole('HR_MANAGER') or hasRole('BRANCH_MANAGER') or hasRole('PAYROLL_MANAGER') or hasRole('ACCOUNTANT')")
     @Operation(summary = "Get employee profile by ID")

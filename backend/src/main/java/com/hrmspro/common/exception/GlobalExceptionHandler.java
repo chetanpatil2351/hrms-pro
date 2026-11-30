@@ -1,6 +1,11 @@
 package com.hrmspro.common.exception;
 
 import com.hrmspro.common.response.ApiResponse;
+import com.hrmspro.modules.tenant.exception.AdminLimitExceededException;
+import com.hrmspro.modules.tenant.exception.EmployeeLimitExceededException;
+import com.hrmspro.modules.tenant.exception.PlanConfigurationInvalidException;
+import com.hrmspro.modules.tenant.exception.StorageLimitExceededException;
+import com.hrmspro.modules.tenant.exception.SubscriptionInvalidException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.validation.FieldError;
@@ -13,6 +18,14 @@ import java.util.Map;
 
 @RestControllerAdvice
 public class GlobalExceptionHandler {
+
+    // Handler for Spring Security BadCredentialsException – typically thrown when a refresh token is reused or invalid.
+    @ExceptionHandler(org.springframework.security.authentication.BadCredentialsException.class)
+    public ResponseEntity<ApiResponse<Void>> handleBadCredentials(org.springframework.security.authentication.BadCredentialsException ex) {
+        // Return a generic 401 without leaking internal details.
+        return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
+                .body(ApiResponse.error("Invalid credentials", null));
+    }
 
     @ExceptionHandler(ResourceNotFoundException.class)
     public ResponseEntity<ApiResponse<Void>> handleNotFound(ResourceNotFoundException ex) {
@@ -45,6 +58,28 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(org.springframework.security.access.AccessDeniedException.class)
     public ResponseEntity<ApiResponse<Void>> handleAccessDenied(org.springframework.security.access.AccessDeniedException ex) {
         return ResponseEntity.status(HttpStatus.FORBIDDEN)
+                .body(ApiResponse.error(ex.getMessage(), null));
+    }
+
+    @ExceptionHandler(SubscriptionInvalidException.class)
+    public ResponseEntity<ApiResponse<Void>> handleSubscriptionInvalid(SubscriptionInvalidException ex) {
+        return ResponseEntity.status(HttpStatus.FORBIDDEN)
+                .body(ApiResponse.error(ex.getMessage(), null));
+    }
+
+    @ExceptionHandler({
+            EmployeeLimitExceededException.class,
+            AdminLimitExceededException.class,
+            StorageLimitExceededException.class
+    })
+    public ResponseEntity<ApiResponse<Void>> handleLimitExceeded(RuntimeException ex) {
+        return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
+                .body(ApiResponse.error(ex.getMessage(), null));
+    }
+
+    @ExceptionHandler(PlanConfigurationInvalidException.class)
+    public ResponseEntity<ApiResponse<Void>> handlePlanConfigurationInvalid(PlanConfigurationInvalidException ex) {
+        return ResponseEntity.status(HttpStatus.UNPROCESSABLE_ENTITY)
                 .body(ApiResponse.error(ex.getMessage(), null));
     }
 
