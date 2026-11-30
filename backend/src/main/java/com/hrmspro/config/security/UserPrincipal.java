@@ -1,5 +1,6 @@
 package com.hrmspro.config.security;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Getter;
@@ -20,6 +21,7 @@ public class UserPrincipal implements UserDetails {
     private final String password;
     private final UUID tenantId;
     private final UUID membershipId;
+    @JsonIgnore
     private final UUID refreshFamilyId;
     private final Collection<? extends GrantedAuthority> authorities;
     private final boolean active;
