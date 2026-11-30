@@ -328,6 +328,9 @@ public class TenantService {
     public InvitationResponseDto inviteMember(UUID tenantId, UUID inviterUserId, InviteMemberRequest request) {
         Tenant tenant = tenantRepository.findById(tenantId)
                 .orElseThrow(() -> new ResourceNotFoundException("Tenant not found"));
+        if (!Boolean.TRUE.equals(tenant.getIsActive())) {
+            throw new AccessDeniedException("Cannot invite members to an inactive company");
+        }
 
         // Capacity enforcement
         long activeCount = membershipRepository.countByTenantIdAndStatus(tenantId, "ACTIVE");
