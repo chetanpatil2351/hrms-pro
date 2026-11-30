@@ -20,6 +20,7 @@ public class UserPrincipal implements UserDetails {
     private final String password;
     private final UUID tenantId;
     private final UUID membershipId;
+    private final UUID refreshFamilyId;
     private final Collection<? extends GrantedAuthority> authorities;
     private final boolean active;
 
