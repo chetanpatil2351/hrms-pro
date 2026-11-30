@@ -284,4 +284,37 @@ class CompanyOnboardingAndManagementTests {
                     .build());
         });
     }
+    @Test
+    @DisplayName("Invitation rejects a custom role owned by another tenant")
+    void testInvitationRejectsForeignTenantRole() {
+        TenantResponseDto tenantA = tenantService.createTenant(creatorUser.getId(), CreateTenantRequest.builder()
+                .name("Invitation Tenant A")
+                .subdomain("invite-a")
+                .companyCode("INVA")
+                .email("a@example.com")
+                .build());
+        TenantResponseDto tenantB = tenantService.createTenant(creatorUser.getId(), CreateTenantRequest.builder()
+                .name("Invitation Tenant B")
+                .subdomain("invite-b")
+                .companyCode("INVB")
+                .email("b@example.com")
+                .build());
+
+        Role foreignRole = roleRepository.save(Role.builder()
+                .name("TENANT_B_FINANCE_ADMIN")
+                .description("Tenant B only custom role")
+                .isSystemRole(false)
+                .build());
+        foreignRole.setTenantId(tenantB.getId());
+        roleRepository.save(foreignRole);
+
+        assertThrows(AccessDeniedException.class, () -> tenantService.inviteMember(
+                tenantA.getId(),
+                creatorUser.getId(),
+                InviteMemberRequest.builder()
+                        .email(inviteeUser.getEmail())
+                        .roleId(foreignRole.getId())
+                        .build()));
+    }
+
 }
