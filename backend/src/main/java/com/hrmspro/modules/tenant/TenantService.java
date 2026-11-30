@@ -80,10 +80,10 @@ public class TenantService {
 
         // Bootstrap tenant-owned rows under the newly-created tenant context.
         UUID previousTenantId = TenantContext.getTenantId();
-        TenantContext.setTenantId(tenant.getId());
-        rlsContextService.setTenantId(tenant.getId());
-
         try {
+            TenantContext.setTenantId(tenant.getId());
+            rlsContextService.setTenantId(tenant.getId());
+
             // 2. Fetch or create COMPANY_ADMIN system role
         Role companyAdminRole = roleRepository.findByNameAndTenantIdIsNull("COMPANY_ADMIN")
                 .orElseGet(() -> roleRepository.save(Role.builder()
