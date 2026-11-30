@@ -22,6 +22,7 @@ import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
@@ -128,6 +129,91 @@ class AuthenticationAndTenantContextTests {
     }
 
     @Test
+    @DisplayName("Login rejects ambiguous tenant when multiple active memberships exist")
+    void testLoginRejectsAmbiguousTenantWithoutTenantId() {
+        UserProfileDto profile = authService.register(RegisterRequest.builder()
+                .email("multi.tenant.login@example.com")
+                .password("Pass12345!")
+                .firstName("Multi")
+                .lastName("Tenant")
+                .build());
+        AppUser user = userRepository.findById(profile.getId()).orElseThrow();
+
+        TenantMembership first = TenantMembership.builder()
+                .user(user)
+                .status("ACTIVE")
+                .roles(new HashSet<>(Set.of(employeeRole)))
+                .build();
+        first.setTenantId(tenant1.getId());
+        membershipRepository.save(first);
+
+        TenantMembership second = TenantMembership.builder()
+                .user(user)
+                .status("ACTIVE")
+                .roles(new HashSet<>(Set.of(employeeRole)))
+                .build();
+        second.setTenantId(tenant2.getId());
+        membershipRepository.save(second);
+
+        assertThrows(BadCredentialsException.class, () -> authService.login(LoginRequest.builder()
+                .email("multi.tenant.login@example.com")
+                .password("Pass12345!")
+                .build()));
+    }
+
+    @Test
+    @DisplayName("Login automatically selects the only active membership")
+    void testLoginSelectsSingleActiveMembership() {
+        UserProfileDto profile = authService.register(RegisterRequest.builder()
+                .email("single.active.login@example.com")
+                .password("Pass12345!")
+                .firstName("Single")
+                .lastName("Active")
+                .build());
+        AppUser user = userRepository.findById(profile.getId()).orElseThrow();
+
+        TenantMembership active = TenantMembership.builder()
+                .user(user)
+                .status("ACTIVE")
+                .roles(new HashSet<>(Set.of(employeeRole)))
+                .build();
+        active.setTenantId(tenant1.getId());
+        membershipRepository.save(active);
+
+        TenantMembership suspended = TenantMembership.builder()
+                .user(user)
+                .status("SUSPENDED")
+                .roles(new HashSet<>(Set.of(employeeRole)))
+                .build();
+        suspended.setTenantId(tenant2.getId());
+        membershipRepository.save(suspended);
+
+        AuthResponse response = authService.login(LoginRequest.builder()
+                .email("single.active.login@example.com")
+                .password("Pass12345!")
+                .build());
+
+        assertThat(response.getActiveTenantId()).isEqualTo(tenant1.getId());
+    }
+
+    @Test
+    @DisplayName("Login rejects an unknown explicitly selected tenant")
+    void testLoginRejectsUnknownExplicitTenant() {
+        authService.register(RegisterRequest.builder()
+                .email("unknown.tenant.login@example.com")
+                .password("Pass12345!")
+                .firstName("Unknown")
+                .lastName("Tenant")
+                .build());
+
+        assertThrows(BadCredentialsException.class, () -> authService.login(LoginRequest.builder()
+                .email("unknown.tenant.login@example.com")
+                .password("Pass12345!")
+                .tenantId(UUID.randomUUID())
+                .build()));
+    }
+
+    @Test
     @DisplayName("Invalid password rejection")
     void testInvalidPasswordRejection() {
         authService.register(RegisterRequest.builder()
@@ -201,7 +287,7 @@ class AuthenticationAndTenantContextTests {
         TenantMembership m1 = TenantMembership.builder()
                 .user(user)
                 .status("ACTIVE")
-                .roles(Set.of(adminRole))
+                .roles(new HashSet<>(Set.of(adminRole)))
                 .build();
         m1.setTenantId(tenant1.getId());
         membershipRepository.save(m1);
@@ -210,7 +296,7 @@ class AuthenticationAndTenantContextTests {
         TenantMembership m2 = TenantMembership.builder()
                 .user(user)
                 .status("ACTIVE")
-                .roles(Set.of(employeeRole))
+                .roles(new HashSet<>(Set.of(employeeRole)))
                 .build();
         m2.setTenantId(tenant2.getId());
         membershipRepository.save(m2);
@@ -224,11 +310,36 @@ class AuthenticationAndTenantContextTests {
 
         assertThat(loginResponse.getActiveTenantId()).isEqualTo(tenant1.getId());
         assertThat(loginResponse.getRoles()).contains("COMPANY_ADMIN");
+        UUID currentFamilyId = UUID.fromString(jwtService.parseAndValidateClaims(loginResponse.getAccessToken())
+                .get("session_family_id", String.class));
 
-        // Switch to Tenant 2
-        AuthResponse switchedResponse = authService.switchTenant(user.getId(), tenant2.getId());
+        // A separate login represents another device/session and must remain active.
+        AuthResponse otherSession = authService.login(LoginRequest.builder()
+                .email("switch.user@example.com")
+                .password("Pass12345!")
+                .tenantId(tenant1.getId())
+                .build());
+        UUID otherFamilyId = UUID.fromString(jwtService.parseAndValidateClaims(otherSession.getAccessToken())
+                .get("session_family_id", String.class));
+
+        // Switch only the current session from Tenant 1 to Tenant 2.
+        AuthResponse switchedResponse = authService.switchTenant(
+                user.getId(), tenant2.getId(), tenant1.getId(), currentFamilyId);
         assertThat(switchedResponse.getActiveTenantId()).isEqualTo(tenant2.getId());
         assertThat(switchedResponse.getRoles()).contains("EMPLOYEE");
+
+        assertThat(refreshTokenRepository.findByFamilyId(currentFamilyId))
+                .isNotEmpty()
+                .allMatch(token -> Boolean.TRUE.equals(token.getRevoked()));
+        assertThat(refreshTokenRepository.findByFamilyId(otherFamilyId))
+                .isNotEmpty()
+                .allMatch(token -> !Boolean.TRUE.equals(token.getRevoked()));
+
+        UUID newFamilyId = UUID.fromString(jwtService.parseAndValidateClaims(switchedResponse.getAccessToken())
+                .get("session_family_id", String.class));
+        assertThat(refreshTokenRepository.findByFamilyId(newFamilyId))
+                .isNotEmpty()
+                .anyMatch(token -> !Boolean.TRUE.equals(token.getRevoked()));
 
         // Attempt switch to an unauthorized random tenant must fail
         assertThrows(BadCredentialsException.class, () -> {
@@ -251,7 +362,7 @@ class AuthenticationAndTenantContextTests {
         TenantMembership suspendedMembership = TenantMembership.builder()
                 .user(user)
                 .status("SUSPENDED")
-                .roles(Set.of(employeeRole))
+                .roles(new HashSet<>(Set.of(employeeRole)))
                 .build();
         suspendedMembership.setTenantId(tenant1.getId());
         membershipRepository.save(suspendedMembership);
@@ -278,7 +389,7 @@ class AuthenticationAndTenantContextTests {
         TenantMembership membership = TenantMembership.builder()
                 .user(user)
                 .status("ACTIVE")
-                .roles(Set.of(employeeRole))
+                .roles(new HashSet<>(Set.of(employeeRole)))
                 .build();
         membership.setTenantId(tenant1.getId());
         membership = membershipRepository.save(membership);
@@ -310,7 +421,7 @@ class AuthenticationAndTenantContextTests {
         TenantMembership membership = TenantMembership.builder()
                 .user(user)
                 .status("ACTIVE")
-                .roles(Set.of(employeeRole))
+                .roles(new HashSet<>(Set.of(employeeRole)))
                 .build();
         membership.setTenantId(tenant1.getId());
         membershipRepository.save(membership);
@@ -342,7 +453,7 @@ class AuthenticationAndTenantContextTests {
         TenantMembership membership = TenantMembership.builder()
                 .user(user)
                 .status("ACTIVE")
-                .roles(Set.of(employeeRole))
+                .roles(new HashSet<>(Set.of(employeeRole)))
                 .build();
         membership.setTenantId(tenant1.getId());
         membershipRepository.save(membership);
