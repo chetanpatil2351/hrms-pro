@@ -38,17 +38,17 @@ public class TenantContextAspect {
     public Object applyTenantContextToTransaction(ProceedingJoinPoint joinPoint) throws Throwable {
         UUID tenantId = TenantContext.getTenantId();
 
+        // Transaction must already be active; otherwise tenant context cannot be bound.
+        if (!TransactionSynchronizationManager.isActualTransactionActive()) {
+            throw new IllegalStateException("TenantContextAspect invoked outside of an active transaction");
+        }
+
         // Bind the authenticated global identity separately from tenant scope.
         // This permits narrowly scoped self-membership and refresh-token bootstrap
         // policies without opening cross-tenant membership access.
         Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
         if (authentication != null && authentication.getPrincipal() instanceof UserPrincipal principal) {
             rlsContextService.setUserId(principal.getUserId());
-        }
-
-        // Transaction must already be active; otherwise tenant context cannot be bound.
-        if (!TransactionSynchronizationManager.isActualTransactionActive()) {
-            throw new IllegalStateException("TenantContextAspect invoked outside of an active transaction");
         }
 
         if (tenantId != null) {
