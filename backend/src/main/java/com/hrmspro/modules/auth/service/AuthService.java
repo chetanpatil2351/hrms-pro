@@ -115,14 +115,23 @@ public class AuthService {
         TenantMembership activeMembership = null;
         if (request.getTenantId() != null) {
             activeMembership = memberships.stream()
-                    .filter(m -> m.getTenantId().equals(request.getTenantId()) && "ACTIVE".equalsIgnoreCase(m.getStatus()))
+                    .filter(m -> request.getTenantId().equals(m.getTenantId())
+                            && "ACTIVE".equalsIgnoreCase(m.getStatus()))
                     .findFirst()
                     .orElseThrow(() -> new BadCredentialsException("No active membership found for the requested company"));
-        } else if (!memberships.isEmpty()) {
-            activeMembership = memberships.stream()
+        } else {
+            List<TenantMembership> activeMemberships = memberships.stream()
                     .filter(m -> "ACTIVE".equalsIgnoreCase(m.getStatus()))
-                    .findFirst()
-                    .orElseThrow(() -> new BadCredentialsException("No active company membership is available"));
+                    .collect(Collectors.toList());
+
+            if (activeMemberships.size() > 1) {
+                throw new BadCredentialsException("Multiple active company memberships found; specify a tenant ID");
+            }
+            if (activeMemberships.size() == 1) {
+                activeMembership = activeMemberships.get(0);
+            } else if (!memberships.isEmpty()) {
+                throw new BadCredentialsException("No active company membership is available");
+            }
         }
 
         UUID activeTenantId = activeMembership != null ? activeMembership.getTenantId() : null;
@@ -142,14 +151,13 @@ public class AuthService {
             tenantName = activeTenant.getName();
         }
 
+        UUID familyId = UUID.randomUUID();
         rlsContextService.setTenantId(activeTenantId);
         List<String> permissionCodes = extractPermissionCodes(activeMembership);
-        String accessToken = jwtService.generateAccessToken(user.getId(), activeTenantId, activeMembershipId, roleNames, permissionCodes);
+        String accessToken = jwtService.generateAccessToken(
+                user.getId(), activeTenantId, activeMembershipId, roleNames, permissionCodes, familyId);
 
-
-
-        // Issue new refresh token with fresh familyId
-        UUID familyId = UUID.randomUUID();
+        // Issue the refresh token in the same session family as the access token
         String rawRefreshToken = generateSecureToken();
         String tokenHash = JwtService.hashToken(rawRefreshToken);
 
@@ -285,7 +293,8 @@ public class AuthService {
         }
 
         List<String> permissionCodes = extractPermissionCodes(storedToken.getMembership());
-        String accessToken = jwtService.generateAccessToken(user.getId(), activeTenantId, activeMembershipId, roleNames, permissionCodes);
+        String accessToken = jwtService.generateAccessToken(
+                user.getId(), activeTenantId, activeMembershipId, roleNames, permissionCodes, familyId);
 
         return AuthResponse.builder()
                 .accessToken(accessToken)
@@ -323,46 +332,95 @@ public class AuthService {
 
     @Transactional
     public AuthResponse switchTenant(UUID userId, UUID targetTenantId) {
+        return switchTenant(userId, targetTenantId, null, null);
+    }
+
+    @Transactional
+    public AuthResponse switchTenant(
+            UUID userId,
+            UUID targetTenantId,
+            UUID previousTenantId,
+            UUID previousFamilyId
+    ) {
         TenantMembership targetMembership = membershipRepository.findByUserIdAndTenantId(userId, targetTenantId)
                 .orElseThrow(() -> new BadCredentialsException("No membership found in the target company"));
 
         if (!"ACTIVE".equalsIgnoreCase(targetMembership.getStatus())) {
-            throw new BadCredentialsException("Membership in target company is not active (Status: " + targetMembership.getStatus() + ")");
+            throw new BadCredentialsException("Membership in target company is not active");
         }
 
         AppUser user = targetMembership.getUser();
         if (!Boolean.TRUE.equals(user.getIsActive())) {
             throw new BadCredentialsException("User account is inactive");
         }
-        List<String> roleNames = targetMembership.getRoles().stream()
-                .map(Role::getName)
-                .collect(Collectors.toList());
 
         Tenant tenant = tenantRepository.findById(targetTenantId)
-                .orElseThrow(() -> new IllegalArgumentException("Tenant not found"));
+                .orElseThrow(() -> new BadCredentialsException("Target company is unavailable"));
         if (!Boolean.TRUE.equals(tenant.getIsActive())) {
             throw new BadCredentialsException("Target company is inactive");
         }
 
-        List<String> permissionCodes = extractPermissionCodes(targetMembership);
-        String accessToken = jwtService.generateAccessToken(user.getId(), targetTenantId, targetMembership.getId(), roleNames, permissionCodes);
+        // The signed access token identifies this device's refresh-token family.
+        // Revoke only this family, not other sessions belonging to the same user.
+        if (previousFamilyId == null) {
+            throw new BadCredentialsException("Session context is outdated. Please log in again before switching companies.");
+        }
 
-        // Issue rotated refresh token bound to new active tenant
-        UUID familyId = UUID.randomUUID();
+        rlsContextService.setUserId(userId);
+        rlsContextService.setTenantId(previousTenantId);
+        rlsContextService.setRefreshFamilyId(previousFamilyId);
+
+        List<RefreshToken> previousFamily = refreshTokenRepository.findByFamilyId(previousFamilyId);
+        if (previousFamily.isEmpty()) {
+            throw new BadCredentialsException("Current session is no longer available. Please log in again.");
+        }
+
+        for (RefreshToken token : previousFamily) {
+            if (token.getUser() == null
+                    || !userId.equals(token.getUser().getId())
+                    || !Objects.equals(previousTenantId, token.getTenantId())) {
+                throw new BadCredentialsException("Current session context does not match the refresh-token family");
+            }
+        }
+
+        Instant now = Instant.now();
+        boolean hasUsableToken = previousFamily.stream()
+                .anyMatch(token -> !Boolean.TRUE.equals(token.getRevoked())
+                        && token.getExpiresAt() != null
+                        && token.getExpiresAt().isAfter(now));
+        if (!hasUsableToken) {
+            throw new BadCredentialsException("Current session has expired. Please log in again.");
+        }
+
+        for (RefreshToken token : previousFamily) {
+            token.setRevoked(true);
+            token.setRevocationReason("TENANT_SWITCHED");
+        }
+        refreshTokenRepository.saveAll(previousFamily);
+
+        UUID newFamilyId = UUID.randomUUID();
         String rawRefreshToken = generateSecureToken();
         String tokenHash = JwtService.hashToken(rawRefreshToken);
+
+        List<String> roleNames = targetMembership.getRoles().stream()
+                .map(Role::getName)
+                .collect(Collectors.toList());
+        List<String> permissionCodes = extractPermissionCodes(targetMembership);
+        String accessToken = jwtService.generateAccessToken(
+                user.getId(), targetTenantId, targetMembership.getId(), roleNames, permissionCodes, newFamilyId);
 
         RefreshToken refreshTokenEntity = RefreshToken.builder()
                 .user(user)
                 .tenantId(targetTenantId)
                 .membership(targetMembership)
-                .familyId(familyId)
+                .familyId(newFamilyId)
                 .tokenHash(tokenHash)
                 .expiresAt(Instant.now().plusMillis(refreshTokenExpirationMs))
                 .revoked(false)
                 .build();
 
-        rlsContextService.setUserId(user.getId());
+        // Clear the old family bootstrap context before writing under the new tenant.
+        rlsContextService.setRefreshFamilyId(null);
         rlsContextService.setTenantId(targetTenantId);
         refreshTokenRepository.save(refreshTokenEntity);
 
