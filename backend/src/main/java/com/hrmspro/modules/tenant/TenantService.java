@@ -407,6 +407,9 @@ public class TenantService {
         TenantInvitation invitation = invitationRepository.findByTokenHash(tokenHash)
                 .orElseThrow(() -> new IllegalArgumentException("Invalid invitation token"));
 
+        // Bind the invitation's tenant before any update, including expiry handling.
+        rlsContextService.setTenantId(invitation.getTenantId());
+
         if (!"PENDING".equalsIgnoreCase(invitation.getStatus())) {
             throw new IllegalStateException("Invitation is no longer valid (Status: " + invitation.getStatus() + ")");
         }
@@ -419,7 +422,6 @@ public class TenantService {
 
         // Invitation acceptance is allowed to bootstrap a membership, but all subsequent
         // tenant-owned reads and writes are bound to the invitation's tenant.
-        rlsContextService.setTenantId(invitation.getTenantId());
         AppUser user = userRepository.findById(currentUserId)
                 .orElseThrow(() -> new ResourceNotFoundException("User not found"));
 
