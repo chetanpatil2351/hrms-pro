@@ -131,12 +131,15 @@ public class AuthService {
         List<String> roleNames = Collections.emptyList();
 
         if (activeMembership != null) {
+            Tenant activeTenant = tenantRepository.findById(activeTenantId)
+                    .orElseThrow(() -> new BadCredentialsException("Company is unavailable"));
+            if (!Boolean.TRUE.equals(activeTenant.getIsActive())) {
+                throw new BadCredentialsException("Company is inactive");
+            }
             roleNames = activeMembership.getRoles().stream()
                     .map(Role::getName)
                     .collect(Collectors.toList());
-            tenantName = tenantRepository.findById(activeTenantId)
-                    .map(Tenant::getName)
-                    .orElse(null);
+            tenantName = activeTenant.getName();
         }
 
         rlsContextService.setTenantId(activeTenantId);
@@ -222,8 +225,17 @@ public class AuthService {
         }
 
         TenantMembership currentMembership = storedToken.getMembership();
-        if (currentMembership != null && !"ACTIVE".equalsIgnoreCase(currentMembership.getStatus())) {
-            throw new BadCredentialsException("Tenant membership is not active");
+        if (storedToken.getTenantId() != null) {
+            if (currentMembership == null
+                    || !storedToken.getTenantId().equals(currentMembership.getTenantId())
+                    || !user.getId().equals(currentMembership.getUser().getId())) {
+                throw new BadCredentialsException("Refresh token tenant membership is invalid");
+            }
+            if (!"ACTIVE".equalsIgnoreCase(currentMembership.getStatus())) {
+                throw new BadCredentialsException("Tenant membership is not active");
+            }
+        } else if (currentMembership != null) {
+            throw new BadCredentialsException("Tenantless refresh token cannot reference a membership");
         }
         if (storedToken.getTenantId() != null) {
             Tenant currentTenant = tenantRepository.findById(storedToken.getTenantId())
@@ -319,6 +331,9 @@ public class AuthService {
         }
 
         AppUser user = targetMembership.getUser();
+        if (!Boolean.TRUE.equals(user.getIsActive())) {
+            throw new BadCredentialsException("User account is inactive");
+        }
         List<String> roleNames = targetMembership.getRoles().stream()
                 .map(Role::getName)
                 .collect(Collectors.toList());
