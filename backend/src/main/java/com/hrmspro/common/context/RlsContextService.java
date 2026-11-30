@@ -2,14 +2,16 @@ package com.hrmspro.common.context;
 
 import jakarta.persistence.EntityManager;
 import lombok.RequiredArgsConstructor;
+import org.hibernate.Session;
 import org.springframework.stereotype.Component;
 
+import java.sql.PreparedStatement;
 import java.util.UUID;
 
 /**
  * Applies transaction-local PostgreSQL context values used by RLS bootstrap
- * policies. Values are always bound as parameters and are scoped to the
- * current transaction, never to a pooled connection session.
+ * policies. Values are scoped to the current transaction, never to a pooled
+ * connection session. Non-PostgreSQL test databases intentionally no-op.
  */
 @Component
 @RequiredArgsConstructor
@@ -38,9 +40,16 @@ public class RlsContextService {
     }
 
     private void set(String key, String value) {
-        entityManager.createNativeQuery("SELECT set_config(:settingName, :settingValue, true)")
-                .setParameter("settingName", key)
-                .setParameter("settingValue", value)
-                .getSingleResult();
+        entityManager.unwrap(Session.class).doWork(connection -> {
+            if (!"PostgreSQL".equalsIgnoreCase(connection.getMetaData().getDatabaseProductName())) {
+                return;
+            }
+            try (PreparedStatement statement = connection.prepareStatement(
+                    "SELECT set_config(?, ?, true)")) {
+                statement.setString(1, key);
+                statement.setString(2, value);
+                statement.execute();
+            }
+        });
     }
 }
