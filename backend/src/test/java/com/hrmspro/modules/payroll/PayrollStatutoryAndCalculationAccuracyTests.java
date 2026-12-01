@@ -19,10 +19,12 @@ import com.hrmspro.modules.payroll.dto.*;
 import com.hrmspro.modules.shift.ShiftRoster;
 import com.hrmspro.modules.shift.ShiftRosterRepository;
 import com.hrmspro.modules.tenant.Branch;
+import com.hrmspro.modules.tenant.BranchRepository;
 import com.hrmspro.modules.tenant.TenantService;
 import com.hrmspro.modules.tenant.dto.BranchDto;
 import com.hrmspro.modules.tenant.dto.CreateTenantRequest;
 import com.hrmspro.modules.tenant.dto.TenantResponseDto;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -31,7 +33,6 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.annotation.DirtiesContext;
 import com.hrmspro.modules.payroll.EmployeeSalaryStructureRepository;
-import org.springframework.transaction.annotation.Transactional;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.List;
@@ -42,9 +43,13 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 
 @SpringBootTest
 @ActiveProfiles("test")
-@Transactional
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_EACH_TEST_METHOD)
 public class PayrollStatutoryAndCalculationAccuracyTests {
+
+    @AfterEach
+    void tearDown() {
+        TenantContext.clear();
+    }
 
     @Autowired
     private SalaryStructureService salaryStructureService;
@@ -81,6 +86,9 @@ public class PayrollStatutoryAndCalculationAccuracyTests {
 
     @Autowired
     private PayrollPeriodRepository payrollPeriodRepository;
+
+    @Autowired
+    private BranchRepository branchRepository;
 
     private UUID tenantId;
     private UUID adminUserId;
@@ -374,7 +382,7 @@ public class PayrollStatutoryAndCalculationAccuracyTests {
                 .name("Republic Day")
                 .holidayDate(LocalDate.of(2026, 1, 26)) // A Monday
                 .holidayType("PUBLIC")
-                .branch(employeeRepository.findById(emp.getId()).orElseThrow().getBranch())
+                .branch(branchRepository.findById(branch.getId()).orElseThrow())
                 .build();
         holiday.setTenantId(tenantId);
         holidayRepository.save(holiday);
@@ -434,7 +442,7 @@ public class PayrollStatutoryAndCalculationAccuracyTests {
                 .name("Republic Day")
                 .holidayDate(LocalDate.of(2026, 1, 26))
                 .holidayType("PUBLIC")
-                .branch(employeeRepository.findById(emp.getId()).orElseThrow().getBranch())
+                .branch(branchRepository.findById(branch.getId()).orElseThrow())
                 .build();
         holiday.setTenantId(tenantId);
         holidayRepository.save(holiday);

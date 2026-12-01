@@ -47,6 +47,8 @@ export default function Portal({ tenantName, onNavigate }: PortalProps) {
   const [pendingAdvances, setPendingAdvances] = useState(0);
   const [flaggedAttendance, setFlaggedAttendance] = useState(0);
   const [pendingShiftRequests, setPendingShiftRequests] = useState(0);
+  const [unreadCount, setUnreadCount] = useState(0);
+  const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
@@ -152,6 +154,11 @@ export default function Portal({ tenantName, onNavigate }: PortalProps) {
             </div>
 
             <div style={{ display: 'grid', gap: '12px', padding: '14px' }}>
+              {error && (
+                <div className="error-banner" role="alert">
+                  {error}
+                </div>
+              )}
               <div className="detail-info-card">
                 <div style={{ fontSize: '12px', color: '#64748b' }}>Today&apos;s Shift &amp; Punch</div>
                 <strong style={{ fontSize: '18px', display: 'block', margin: '4px 0' }}>

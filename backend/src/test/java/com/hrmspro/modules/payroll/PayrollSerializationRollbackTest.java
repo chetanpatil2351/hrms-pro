@@ -13,6 +13,7 @@ import com.hrmspro.modules.tenant.TenantService;
 import com.hrmspro.modules.tenant.dto.BranchDto;
 import com.hrmspro.modules.tenant.dto.CreateTenantRequest;
 import com.hrmspro.modules.tenant.dto.TenantResponseDto;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -22,7 +23,6 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Primary;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.test.context.ActiveProfiles;
-import org.springframework.transaction.annotation.Transactional;
 
 import java.util.UUID;
 
@@ -31,8 +31,12 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 
 @SpringBootTest
 @ActiveProfiles("test")
-@Transactional
 public class PayrollSerializationRollbackTest {
+
+    @AfterEach
+    void tearDown() {
+        TenantContext.clear();
+    }
 
     @Autowired
     private AuthService authService;
@@ -48,6 +52,18 @@ public class PayrollSerializationRollbackTest {
 
     @Autowired
     private PayrollRunRepository runRepository;
+
+    @Autowired
+    private SalaryComponentRepository salaryComponentRepository;
+
+    @Autowired
+    private SalaryStructureRepository salaryStructureRepository;
+
+    @Autowired
+    private SalaryStructureComponentRepository salaryStructureComponentRepository;
+
+    @Autowired
+    private EmployeeSalaryStructureRepository employeeSalaryStructureRepository;
 
     @Autowired
     private jakarta.persistence.EntityManager entityManager;
@@ -91,6 +107,56 @@ public class PayrollSerializationRollbackTest {
         emp.setJoiningDate(java.time.LocalDate.of(2026, 1, 1));
         emp = employeeRepository.save(emp);
         testEmployee = emp;
+
+        // 4. Create salary component
+        SalaryComponent basic = SalaryComponent.builder()
+                .name("Basic Salary")
+                .code("BASIC")
+                .type("EARNING")
+                .calculationType("FIXED_AMOUNT")
+                .isActive(true)
+                .build();
+
+        basic.setTenantId(tenantId);
+        basic = salaryComponentRepository.save(basic);
+
+        // 5. Create salary structure
+        SalaryStructure structure = SalaryStructure.builder()
+                .name("Test Salary Structure")
+                .code("TEST-SS-" + unique)
+                .isActive(true)
+                .build();
+
+        structure.setTenantId(tenantId);
+        structure = salaryStructureRepository.save(structure);
+
+        // 6. Attach BASIC component
+        SalaryStructureComponent structureComponent =
+                SalaryStructureComponent.builder()
+                        .salaryStructure(structure)
+                        .salaryComponent(basic)
+                        .defaultAmount(new java.math.BigDecimal("30000.00"))
+                        .displayOrder(1)
+                        .build();
+
+        structureComponent.setTenantId(tenantId);
+        salaryStructureComponentRepository.save(structureComponent);
+
+        // 7. Assign salary structure to employee
+        EmployeeSalaryStructure assignment =
+                EmployeeSalaryStructure.builder()
+                        .employee(testEmployee)
+                        .salaryStructure(structure)
+                        .version(1)
+                        .effectiveFrom(java.time.LocalDate.of(2026, 1, 1))
+                        .annualCtc(new java.math.BigDecimal("360000.00"))
+                        .monthlyGross(new java.math.BigDecimal("30000.00"))
+                        .monthlyBaseSalary(new java.math.BigDecimal("30000.00"))
+                        .isActive(true)
+                        .build();
+
+        assignment.setTenantId(tenantId);
+        employeeSalaryStructureRepository.save(assignment);
     }
 
     @Test
@@ -117,16 +183,18 @@ public class PayrollSerializationRollbackTest {
                 .isEmpty();
     }
 
-    @TestConfiguration
+   @TestConfiguration
     static class FaultyObjectMapperConfig {
+
         @Bean
         @Primary
         public ObjectMapper objectMapper() {
             return new ObjectMapper() {
                 @Override
-                public String writeValueAsString(Object value) throws JsonProcessingException {
-                    // Force a serialization failure regardless of input
-                    throw new JsonProcessingException("forced serialization failure") {};
+                public String writeValueAsString(Object value)
+                        throws JsonProcessingException {
+                    throw new JsonProcessingException(
+                            "forced serialization failure") {};
                 }
             };
         }

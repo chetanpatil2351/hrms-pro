@@ -272,3 +272,17 @@ export async function updateMyProfile(payload: UpdateMyProfileRequest) {
 export async function getMyDocuments() {
   return apiRequest<ApiResponse<EmployeeDocument[]>>('/employees/me/documents');
 }
+
+export async function uploadMyDocument(file: File, documentType: string) {
+  const formData = new FormData();
+  formData.append('file', file);
+  formData.append('documentType', documentType);
+  return apiRequest<ApiResponse<EmployeeDocument>>('/employees/me/documents/upload', {
+    method: 'POST',
+    body: formData,
+  });
+}
+
+export async function downloadMyDocument(documentId: string, fileName: string) {
+  return downloadFile(`/employees/me/documents/${documentId}/download`, fileName);
+}

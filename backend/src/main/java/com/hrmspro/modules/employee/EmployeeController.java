@@ -96,7 +96,7 @@ public class EmployeeController {
     }
 
     @PatchMapping("/me")
-    @PreAuthorize("hasRole('EMPLOYEE')")
+    @PreAuthorize("hasAnyRole('EMPLOYEE', 'MANAGER', 'HR_MANAGER', 'COMPANY_ADMIN', 'SUPER_ADMIN')")
     @Operation(summary = "Update current employee's own profile (self‑service)")
     public ResponseEntity<ApiResponse<EmployeeResponseDto>> updateMyProfile(
             @AuthenticationPrincipal UserPrincipal principal,
@@ -107,13 +107,45 @@ public class EmployeeController {
     }
 
     @GetMapping("/me/documents")
-    @PreAuthorize("hasRole('EMPLOYEE')")
+    @PreAuthorize("hasAnyRole('EMPLOYEE', 'MANAGER', 'HR_MANAGER', 'COMPANY_ADMIN', 'SUPER_ADMIN')")
     @Operation(summary = "List current employee's documents")
     public ResponseEntity<ApiResponse<java.util.List<com.hrmspro.modules.employee.dto.EmployeeDocumentDto>>> getMyDocuments(
             @AuthenticationPrincipal UserPrincipal principal
     ) {
         java.util.List<com.hrmspro.modules.employee.dto.EmployeeDocumentDto> response = employeeService.getMyDocuments(principal.getTenantId(), principal.getUserId());
         return ResponseEntity.ok(ApiResponse.success(response, "Employee documents retrieved"));
+    }
+
+    @PostMapping(value = "/me/documents/upload", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    @PreAuthorize("hasAnyRole('EMPLOYEE', 'MANAGER', 'HR_MANAGER', 'COMPANY_ADMIN', 'SUPER_ADMIN')")
+    @Operation(summary = "Upload physical document file for authenticated employee")
+    public ResponseEntity<ApiResponse<EmployeeDocumentDto>> uploadMyDocument(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @RequestParam("file") MultipartFile file,
+            @RequestParam(value = "documentType", defaultValue = "OTHER") String documentType
+    ) throws IOException {
+        EmployeeResponseDto me = employeeService.getCurrentEmployeeProfile(principal.getTenantId(), principal.getUserId());
+        EmployeeDocumentDto response = storeAndSaveEmployeeDocument(
+                principal.getTenantId(),
+                principal.getUserId(),
+                me.getId(),
+                file,
+                documentType
+        );
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(ApiResponse.success(response, "Document uploaded successfully"));
+    }
+
+    @GetMapping("/me/documents/{documentId}/download")
+    @PreAuthorize("hasAnyRole('EMPLOYEE', 'MANAGER', 'HR_MANAGER', 'COMPANY_ADMIN', 'SUPER_ADMIN')")
+    @Operation(summary = "Download authenticated employee's own document securely")
+    public ResponseEntity<Resource> downloadMyDocument(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @PathVariable UUID documentId
+    ) throws IOException {
+        EmployeeResponseDto me = employeeService.getCurrentEmployeeProfile(principal.getTenantId(), principal.getUserId());
+        EmployeeDocument document = employeeService.getEmployeeDocumentEntity(principal.getTenantId(), me.getId(), documentId);
+        return buildDocumentDownloadResponse(document);
     }
 
     @GetMapping("/{id}")
@@ -190,16 +222,43 @@ public class EmployeeController {
             @RequestParam("file") MultipartFile file,
             @RequestParam(value = "documentType", defaultValue = "OTHER") String documentType
     ) throws IOException {
+        EmployeeDocumentDto response = storeAndSaveEmployeeDocument(
+                principal.getTenantId(),
+                principal.getUserId(),
+                id,
+                file,
+                documentType
+        );
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(ApiResponse.success(response, "Document uploaded successfully"));
+    }
+
+    @GetMapping("/{id}/documents/{documentId}/download")
+    @PreAuthorize("hasRole('COMPANY_ADMIN') or hasRole('HR_MANAGER') or hasRole('BRANCH_MANAGER')")
+    @Operation(summary = "Download employee document securely")
+    public ResponseEntity<Resource> downloadDocument(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @PathVariable UUID id,
+            @PathVariable UUID documentId
+    ) throws IOException {
+        EmployeeDocument document = employeeService.getEmployeeDocumentEntity(principal.getTenantId(), id, documentId);
+        return buildDocumentDownloadResponse(document);
+    }
+
+    private EmployeeDocumentDto storeAndSaveEmployeeDocument(
+            UUID tenantId,
+            UUID actorUserId,
+            UUID employeeId,
+            MultipartFile file,
+            String documentType
+    ) throws IOException {
         if (file.isEmpty()) {
             throw new IllegalArgumentException("Uploaded file cannot be empty");
         }
-
-        // 1. File size limit: 5 MB
         if (file.getSize() > MAX_FILE_SIZE_BYTES) {
             throw new IllegalArgumentException("File size exceeds maximum allowed limit of 5 MB");
         }
 
-        // 2 & 3. Validate file extension and content type (PDF, JPG, JPEG, PNG)
         String originalFilename = file.getOriginalFilename();
         if (originalFilename == null || originalFilename.isBlank()) {
             throw new IllegalArgumentException("File name must not be blank");
@@ -217,7 +276,6 @@ public class EmployeeController {
 
         String rawContentType = file.getContentType();
         String contentType = (rawContentType != null ? rawContentType.trim().toLowerCase() : "");
-        // Normalize any parameters (e.g., application/pdf;charset=UTF-8)
         if (contentType.contains(";")) {
             contentType = contentType.split(";")[0].trim();
         }
@@ -227,12 +285,9 @@ public class EmployeeController {
             throw new IllegalArgumentException("File content type '" + rawContentType + "' does not match extension ." + extension);
         }
 
-        // Sanitize file name
         String safeFileName = originalFilename.replaceAll("[^a-zA-Z0-9._-]", "_");
-
-        // Secure file storage directory under uploads/{tenantId}/{employeeId}/
         String baseUploadDir = System.getProperty("user.dir") + File.separator + "uploads"
-                + File.separator + principal.getTenantId() + File.separator + id;
+                + File.separator + tenantId + File.separator + employeeId;
         Path uploadDirPath = Paths.get(baseUploadDir);
         Files.createDirectories(uploadDirPath);
 
@@ -248,27 +303,10 @@ public class EmployeeController {
                 .fileSizeBytes(file.getSize())
                 .build();
 
-        EmployeeDocumentDto response = employeeService.addEmployeeDocument(
-                principal.getTenantId(),
-                principal.getUserId(),
-                id,
-                docDto
-        );
-
-        return ResponseEntity.status(HttpStatus.CREATED)
-                .body(ApiResponse.success(response, "Document uploaded successfully"));
+        return employeeService.addEmployeeDocument(tenantId, actorUserId, employeeId, docDto);
     }
 
-    @GetMapping("/{id}/documents/{documentId}/download")
-    @PreAuthorize("hasRole('COMPANY_ADMIN') or hasRole('HR_MANAGER') or hasRole('BRANCH_MANAGER')")
-    @Operation(summary = "Download employee document securely")
-    public ResponseEntity<Resource> downloadDocument(
-            @AuthenticationPrincipal UserPrincipal principal,
-            @PathVariable UUID id,
-            @PathVariable UUID documentId
-    ) throws IOException {
-        EmployeeDocument document = employeeService.getEmployeeDocumentEntity(principal.getTenantId(), id, documentId);
-
+    private ResponseEntity<Resource> buildDocumentDownloadResponse(EmployeeDocument document) {
         Path filePath = Paths.get(document.getFilePath());
         if (!Files.exists(filePath) || !Files.isReadable(filePath) || Files.isDirectory(filePath)) {
             throw new ResourceNotFoundException("Document file not found or is missing from storage");

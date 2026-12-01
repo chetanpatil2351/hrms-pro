@@ -2,7 +2,7 @@ spring:
   application:
     name: hrms-backend
   profiles:
-    active: dev
+    active: ${SPRING_PROFILES_ACTIVE:dev}
   servlet:
     multipart:
       max-file-size: 5MB

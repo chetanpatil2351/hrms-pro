@@ -1,3 +1,5 @@
+import { apiRequest } from './api';
+import type { ApiResponse } from './employeeService';
 import type {
   GoalResponse,
   GoalCreateRequest,
@@ -13,7 +15,6 @@ import type {
   PerformanceReviewUpdateRequest,
 } from '../components/performance/types';
 
-// Re-export types for convenience
 export type {
   GoalResponse,
   GoalCreateRequest,
@@ -29,89 +30,102 @@ export type {
   PerformanceReviewUpdateRequest,
 };
 
-const BASE = '/api/v1/performance';
-
-function getToken(): string {
-  return localStorage.getItem('accessToken') ?? '';
+interface PagePayload<T> {
+  content: T[];
 }
 
-async function request<T>(url: string, options: RequestInit = {}): Promise<T> {
-  const res = await fetch(url, {
-    ...options,
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${getToken()}`,
-      ...(options.headers ?? {}),
-    },
-  });
-  const json = await res.json();
-  if (!res.ok) {
-    throw new Error((json as { message?: string }).message ?? `Request failed: ${res.status}`);
-  }
-  // Backend wraps in ApiResponse<T> — unwrap data, or return array directly
-  if (json && typeof json === 'object' && 'data' in json) {
-    const data = (json as { data: unknown }).data;
-    // Paginated: return content array for list calls, full page for pagination-aware callers
-    if (data && typeof data === 'object' && 'content' in (data as object)) {
-      return (data as { content: T }).content as T;
+function unwrapData<T>(res: ApiResponse<T | PagePayload<T>> | T): T {
+  if (res && typeof res === 'object' && 'data' in res) {
+    const data = (res as ApiResponse<T | PagePayload<T>>).data;
+    if (data && typeof data === 'object' && 'content' in data) {
+      return (data as PagePayload<T>).content as unknown as T;
     }
     return data as T;
   }
-  return json as T;
+  return res as T;
+}
+
+async function perfRequest<T>(endpoint: string, options: RequestInit = {}): Promise<T> {
+  const res = await apiRequest<ApiResponse<T | PagePayload<T>> | T>(endpoint, options);
+  return unwrapData<T>(res);
 }
 
 // ─── Goals ───────────────────────────────────────────────────────────────────
 
 export async function fetchGoals(): Promise<GoalResponse[]> {
-  return request<GoalResponse[]>(`${BASE}/goals?page=0&size=100`);
+  return perfRequest<GoalResponse[]>('/performance/goals?page=0&size=100');
 }
 
 export async function createGoal(data: GoalCreateRequest): Promise<GoalResponse> {
-  return request<GoalResponse>(`${BASE}/goals`, { method: 'POST', body: JSON.stringify(data) });
+  return perfRequest<GoalResponse>('/performance/goals', {
+    method: 'POST',
+    body: JSON.stringify(data),
+  });
 }
 
 export async function updateGoal(id: string, data: GoalUpdateRequest): Promise<GoalResponse> {
-  return request<GoalResponse>(`${BASE}/goals/${id}`, { method: 'PUT', body: JSON.stringify(data) });
+  return perfRequest<GoalResponse>(`/performance/goals/${id}`, {
+    method: 'PUT',
+    body: JSON.stringify(data),
+  });
 }
 
 // ─── KPIs ────────────────────────────────────────────────────────────────────
 
 export async function fetchKpis(): Promise<KpiResponse[]> {
-  return request<KpiResponse[]>(`${BASE}/kpis?page=0&size=100`);
+  return perfRequest<KpiResponse[]>('/performance/kpis?page=0&size=100');
 }
 
 export async function createKpi(data: KpiCreateRequest): Promise<KpiResponse> {
-  return request<KpiResponse>(`${BASE}/kpis`, { method: 'POST', body: JSON.stringify(data) });
+  return perfRequest<KpiResponse>('/performance/kpis', {
+    method: 'POST',
+    body: JSON.stringify(data),
+  });
 }
 
 export async function updateKpi(id: string, data: KpiUpdateRequest): Promise<KpiResponse> {
-  return request<KpiResponse>(`${BASE}/kpis/${id}`, { method: 'PUT', body: JSON.stringify(data) });
+  return perfRequest<KpiResponse>(`/performance/kpis/${id}`, {
+    method: 'PUT',
+    body: JSON.stringify(data),
+  });
 }
 
 // ─── Review Cycles ───────────────────────────────────────────────────────────
 
 export async function fetchReviewCycles(): Promise<ReviewCycleResponse[]> {
-  return request<ReviewCycleResponse[]>(`${BASE}/review-cycles?page=0&size=100`);
+  return perfRequest<ReviewCycleResponse[]>('/performance/review-cycles?page=0&size=100');
 }
 
 export async function createReviewCycle(data: ReviewCycleCreateRequest): Promise<ReviewCycleResponse> {
-  return request<ReviewCycleResponse>(`${BASE}/review-cycles`, { method: 'POST', body: JSON.stringify(data) });
+  return perfRequest<ReviewCycleResponse>('/performance/review-cycles', {
+    method: 'POST',
+    body: JSON.stringify(data),
+  });
 }
 
 export async function updateReviewCycle(id: string, data: ReviewCycleUpdateRequest): Promise<ReviewCycleResponse> {
-  return request<ReviewCycleResponse>(`${BASE}/review-cycles/${id}`, { method: 'PUT', body: JSON.stringify(data) });
+  return perfRequest<ReviewCycleResponse>(`/performance/review-cycles/${id}`, {
+    method: 'PUT',
+    body: JSON.stringify(data),
+  });
 }
 
 // ─── Performance Reviews ─────────────────────────────────────────────────────
 
 export async function fetchPerformanceReviews(): Promise<PerformanceReviewResponse[]> {
-  return request<PerformanceReviewResponse[]>(`${BASE}/reviews?page=0&size=100`);
+  return perfRequest<PerformanceReviewResponse[]>('/performance/reviews?page=0&size=100');
 }
 
 export async function createPerformanceReview(data: PerformanceReviewCreateRequest): Promise<PerformanceReviewResponse> {
-  return request<PerformanceReviewResponse>(`${BASE}/reviews`, { method: 'POST', body: JSON.stringify(data) });
+  return perfRequest<PerformanceReviewResponse>('/performance/reviews', {
+    method: 'POST',
+    body: JSON.stringify(data),
+  });
 }
 
 export async function updatePerformanceReview(id: string, data: PerformanceReviewUpdateRequest): Promise<PerformanceReviewResponse> {
-  return request<PerformanceReviewResponse>(`${BASE}/reviews/${id}`, { method: 'PUT', body: JSON.stringify(data) });
+  return perfRequest<PerformanceReviewResponse>(`/performance/reviews/${id}`, {
+    method: 'PUT',
+    body: JSON.stringify(data),
+  });
 }

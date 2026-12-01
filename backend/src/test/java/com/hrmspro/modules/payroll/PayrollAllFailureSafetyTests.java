@@ -7,14 +7,15 @@ import com.hrmspro.modules.tenant.TenantService;
 import com.hrmspro.modules.tenant.dto.BranchDto;
 import com.hrmspro.modules.tenant.dto.CreateTenantRequest;
 import com.hrmspro.modules.tenant.dto.TenantResponseDto;
+import com.hrmspro.common.context.TenantContext;
 import com.hrmspro.modules.payroll.dto.PayrollPeriodDto;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.ActiveProfiles;
-import org.springframework.transaction.annotation.Transactional;
 
 import java.util.UUID;
 
@@ -22,8 +23,12 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 
 @SpringBootTest
 @ActiveProfiles("test")
-@Transactional
 public class PayrollAllFailureSafetyTests {
+
+    @AfterEach
+    void tearDown() {
+        TenantContext.clear();
+    }
 
     @Autowired
     private AuthService authService;

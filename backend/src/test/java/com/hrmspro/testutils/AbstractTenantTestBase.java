@@ -1,5 +1,6 @@
 package com.hrmspro.testutils;
 
+import com.hrmspro.common.context.TenantContext;
 import com.hrmspro.modules.auth.dto.RegisterRequest;
 import com.hrmspro.modules.auth.dto.UserProfileDto;
 import com.hrmspro.modules.auth.service.AuthService;
@@ -12,10 +13,10 @@ import com.hrmspro.modules.tenant.SubscriptionStatus;
 import com.hrmspro.modules.tenant.TenantService;
 import com.hrmspro.modules.tenant.dto.CreateTenantRequest;
 import com.hrmspro.modules.tenant.dto.TenantResponseDto;
+import org.junit.jupiter.api.AfterEach;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.ActiveProfiles;
-import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
@@ -27,8 +28,12 @@ import java.util.UUID;
  */
 @SpringBootTest
 @ActiveProfiles("test")
-@Transactional
 public abstract class AbstractTenantTestBase {
+
+    @AfterEach
+    void clearTenantContext() {
+        TenantContext.clear();
+    }
 
     protected static final String FREE_TRIAL_PLAN_CODE = "FREE_TRIAL";
 

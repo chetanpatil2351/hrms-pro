@@ -15,7 +15,10 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.security.SecureRandom;
 import java.time.Instant;
@@ -39,7 +42,7 @@ public class TenantService {
 
     private final SecureRandom secureRandom = new SecureRandom();
 
-    @Transactional
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
     public TenantResponseDto createTenant(UUID creatorUserId, CreateTenantRequest request) {
         String subdomain = request.getSubdomain().trim().toLowerCase();
         String companyCode = request.getCompanyCode().trim().toUpperCase();
@@ -79,12 +82,28 @@ public class TenantService {
         tenant = tenantRepository.save(tenant);
 
         // Bootstrap tenant-owned rows under the newly-created tenant context.
+        // Restore Java TenantContext only after the REQUIRES_NEW transaction completes
+        // (after Hibernate's commit-time flush), while PostgreSQL transaction-local
+        // set_config(..., true) resets automatically on commit or rollback.
+        if (!TransactionSynchronizationManager.isSynchronizationActive()) {
+            throw new IllegalStateException("Transaction synchronization must be active during tenant creation");
+        }
         UUID previousTenantId = TenantContext.getTenantId();
-        try {
-            TenantContext.setTenantId(tenant.getId());
-            rlsContextService.setTenantId(tenant.getId());
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCompletion(int status) {
+                if (previousTenantId != null) {
+                    TenantContext.setTenantId(previousTenantId);
+                } else {
+                    TenantContext.clear();
+                }
+            }
+        });
 
-            // 2. Fetch or create COMPANY_ADMIN system role
+        TenantContext.setTenantId(tenant.getId());
+        rlsContextService.setTenantId(tenant.getId());
+
+        // 2. Fetch or create COMPANY_ADMIN system role
         Role companyAdminRole = roleRepository.findByNameAndTenantIdIsNull("COMPANY_ADMIN")
                 .orElseGet(() -> roleRepository.save(Role.builder()
                         .name("COMPANY_ADMIN")
@@ -121,16 +140,7 @@ public class TenantService {
 
         log.info("Tenant created successfully: {} (ID: {}) by user {}", tenant.getName(), tenant.getId(), creator.getEmail());
 
-            return mapToTenantResponse(tenant, 1L);
-        } finally {
-            if (previousTenantId != null) {
-                TenantContext.setTenantId(previousTenantId);
-                rlsContextService.setTenantId(previousTenantId);
-            } else {
-                TenantContext.clear();
-                rlsContextService.setTenantId(null);
-            }
-        }
+        return mapToTenantResponse(tenant, 1L);
     }
 
     @Transactional(readOnly = true)

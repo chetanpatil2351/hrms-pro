@@ -15,6 +15,7 @@ import com.hrmspro.modules.user.AppUserRepository;
 import com.hrmspro.modules.auth.dto.RegisterRequest;
 import com.hrmspro.modules.auth.dto.UserProfileDto;
 import com.hrmspro.modules.auth.service.AuthService;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -34,8 +35,8 @@ import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ActiveProfiles;
-import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
@@ -50,8 +51,13 @@ import static org.mockito.Mockito.*;
 
 @SpringBootTest
 @ActiveProfiles("test")
-@Transactional
+@DirtiesContext(classMode = DirtiesContext.ClassMode.BEFORE_CLASS)
 public class PayrollPreviewServiceTests {
+
+    @AfterEach
+    void tearDown() {
+        TenantContext.clear();
+    }
 
     @Autowired
     private PayrollService payrollService;

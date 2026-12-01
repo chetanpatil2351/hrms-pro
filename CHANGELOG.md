@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 ### Added
+- Employee Reimbursement Management Module:
+  - Flyway migration `V42__create_reimbursements_module.sql` with `reimbursements` and `reimbursement_approval_history` tables, composite tenant FKs, FORCE RLS policies, and `PERM_reimbursement:*` permission seeds.
+  - Backend module `com.hrmspro.modules.reimbursement` (`Reimbursement`, `ReimbursementApprovalHistory`, `ReimbursementStatus`, repositories, DTOs, `ReimbursementService`, `ReimbursementController`) supporting `SUBMITTED -> PENDING_APPROVAL -> APPROVED / REJECTED -> PAID` and cancellation, receipt upload/download validation (max 5 MB, PDF/JPG/JPEG/PNG/WEBP), self-approval prevention, and approval audit trail.
+  - Payroll integration in `PayrollService`: links pending `REIMBURSEMENT` adjustments during `runPayroll` and atomically marks approved reimbursements `PAID` during `finalizePayroll` with duplicate-payment protection and rollback safety.
+  - Notification events (`REIMBURSEMENT_SUBMITTED`, `REIMBURSEMENT_APPROVED`, `REIMBURSEMENT_REJECTED`, `REIMBURSEMENT_PAID`) via `NotificationType` and `NotificationEvent`.
+  - React + TypeScript web UI (`web/src/services/reimbursementService.ts`, `web/src/components/reimbursements/*`) wired into `App.tsx` (`reimbursements` and `reimbursement-approvals` screens).
 - Repository initialization with Git and root .gitignore.
 - Full-stack monorepo scaffolding (backend, web, mobile).
 - Architecture audit document docs/PHASE_1A_ARCHITECTURE_AUDIT.md.

@@ -19,6 +19,7 @@ import com.hrmspro.modules.tenant.TenantService;
 import com.hrmspro.modules.tenant.dto.BranchDto;
 import com.hrmspro.modules.tenant.dto.CreateTenantRequest;
 import com.hrmspro.modules.tenant.dto.TenantResponseDto;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -26,7 +27,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.test.context.ActiveProfiles;
-import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
@@ -39,8 +40,12 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 
 @SpringBootTest
 @ActiveProfiles("test")
-@Transactional
 public class LeaveManagementAndHolidayCalendarTests {
+
+    @AfterEach
+    void tearDown() {
+        TenantContext.clear();
+    }
 
     @Autowired
     private LeaveService leaveService;
@@ -80,6 +85,9 @@ public class LeaveManagementAndHolidayCalendarTests {
 
     @Autowired
     private LeaveApplicationRepository applicationRepository;
+
+    @Autowired
+    private TransactionTemplate transactionTemplate;
 
     private UUID tenantId;
     private UUID adminUserId;
@@ -300,15 +308,17 @@ public class LeaveManagementAndHolidayCalendarTests {
                 .build());
 
         // Range: Monday Nov 2 to Friday Nov 6 (5 calendar days, 1 holiday -> 4 chargeable days)
-        Employee employee = employeeRepository.findById(employeeId).orElseThrow();
-        BigDecimal days = leaveService.calculateChargeableDays(tenantId, employee, policy,
-                LocalDate.of(2026, 11, 2), LocalDate.of(2026, 11, 6), false);
-        assertThat(days).isEqualByComparingTo("4.00");
+        transactionTemplate.executeWithoutResult(status -> {
+            Employee employee = employeeRepository.findById(employeeId).orElseThrow();
+            BigDecimal days = leaveService.calculateChargeableDays(tenantId, employee, policy,
+                    LocalDate.of(2026, 11, 2), LocalDate.of(2026, 11, 6), false);
+            assertThat(days).isEqualByComparingTo("4.00");
 
-        // Range spanning weekend: Friday Nov 6 to Tuesday Nov 10 (5 calendar days, 2 weekend days -> 3 chargeable days)
-        BigDecimal spanWeekend = leaveService.calculateChargeableDays(tenantId, employee, policy,
-                LocalDate.of(2026, 11, 6), LocalDate.of(2026, 11, 10), false);
-        assertThat(spanWeekend).isEqualByComparingTo("3.00");
+            // Range spanning weekend: Friday Nov 6 to Tuesday Nov 10 (5 calendar days, 2 weekend days -> 3 chargeable days)
+            BigDecimal spanWeekend = leaveService.calculateChargeableDays(tenantId, employee, policy,
+                    LocalDate.of(2026, 11, 6), LocalDate.of(2026, 11, 10), false);
+            assertThat(spanWeekend).isEqualByComparingTo("3.00");
+        });
     }
 
     @Test

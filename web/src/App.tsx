@@ -56,6 +56,7 @@ import Performance from './components/performance/Performance';
 import Subscription from './components/subscription/Subscription';
 import Portal from './components/portal/Portal';
 import { MyExpensesView, AdminExpensesView } from './components/expenses';
+import { MyReimbursementsView, AdminReimbursementsView } from './components/reimbursements';
 import { MyProfile } from './components/ess/MyProfile';
 import { MyAttendance } from './components/ess/MyAttendance';
 import DashboardOverview from './components/dashboard/DashboardOverview';
@@ -119,6 +120,8 @@ function App() {
     | 'salary-advance-approvals'
     | 'expenses'
     | 'expense-approvals'
+    | 'reimbursements'
+    | 'reimbursement-approvals'
     | 'company'
     | 'members'
     | 'roles'
@@ -921,6 +924,10 @@ function App() {
           {isHrOrAdmin && (
             <button className={`nav-btn ${screen === 'expense-approvals' ? 'active' : ''}`} onClick={() => selectScreen('expense-approvals')}>💼 Expense Management</button>
           )}
+          <button className={`nav-btn ${screen === 'reimbursements' ? 'active' : ''}`} onClick={() => selectScreen('reimbursements')}>💸 Reimbursements</button>
+          {isHrOrAdmin && (
+            <button className={`nav-btn ${screen === 'reimbursement-approvals' ? 'active' : ''}`} onClick={() => selectScreen('reimbursement-approvals')}>✅ Reimbursement Queue</button>
+          )}
 
           <div className="nav-heading" style={{ margin: '16px 0 4px', paddingLeft: '12px' }}>ORGANIZATION</div>
           <button className={`nav-btn ${screen === 'company' ? 'active' : ''}`} onClick={() => selectScreen('company')}>🏢 Branches &amp; Depts</button>
@@ -1238,6 +1245,26 @@ function App() {
               <AdminExpensesView
                 onBack={() => selectScreen('dashboard')}
                 onNavigateToMyExpenses={() => selectScreen('expenses')}
+              />
+            </div>
+          )}
+
+          {/* Employee Reimbursements (Employee View) */}
+          {screen === 'reimbursements' && (
+            <div>
+              <MyReimbursementsView
+                onBack={() => selectScreen('dashboard')}
+                onNavigateToAdmin={isHrOrAdmin ? () => selectScreen('reimbursement-approvals') : undefined}
+              />
+            </div>
+          )}
+
+          {/* Employee Reimbursements (Manager / HR / Admin Queue) */}
+          {screen === 'reimbursement-approvals' && (
+            <div>
+              <AdminReimbursementsView
+                onBack={() => selectScreen('dashboard')}
+                onNavigateToMyReimbursements={() => selectScreen('reimbursements')}
               />
             </div>
           )}

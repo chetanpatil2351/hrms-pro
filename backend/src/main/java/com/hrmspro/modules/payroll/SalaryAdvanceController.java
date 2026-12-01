@@ -33,7 +33,7 @@ public class SalaryAdvanceController {
      * Submit a new salary advance request (employee only).
      */
     @PostMapping
-    @PreAuthorize("hasAuthority('EMPLOYEE')")
+    @PreAuthorize("hasAnyRole('EMPLOYEE', 'MANAGER', 'HR_MANAGER', 'COMPANY_ADMIN', 'SUPER_ADMIN')")
     public ResponseEntity<ApiResponse<SalaryAdvanceResponseDto>> submitAdvance(
             @AuthenticationPrincipal UserPrincipal principal,
             @Valid @RequestBody SalaryAdvanceRequestDto request) {
@@ -46,7 +46,7 @@ public class SalaryAdvanceController {
      * List the authenticated employee's own salary advances.
      */
     @GetMapping("/my")
-    @PreAuthorize("hasAuthority('EMPLOYEE')")
+    @PreAuthorize("hasAnyRole('EMPLOYEE', 'MANAGER', 'HR_MANAGER', 'COMPANY_ADMIN', 'SUPER_ADMIN')")
     public ResponseEntity<ApiResponse<List<SalaryAdvanceResponseDto>>> getMyAdvances(
             @AuthenticationPrincipal UserPrincipal principal) {
         List<SalaryAdvanceResponseDto> list = salaryAdvanceService.getMyAdvances(principal);
@@ -57,7 +57,7 @@ public class SalaryAdvanceController {
      * Get a specific advance belonging to the authenticated employee.
      */
     @GetMapping("/{id}")
-    @PreAuthorize("hasAuthority('EMPLOYEE')")
+    @PreAuthorize("hasAnyRole('EMPLOYEE', 'MANAGER', 'HR_MANAGER', 'COMPANY_ADMIN', 'SUPER_ADMIN')")
     public ResponseEntity<ApiResponse<SalaryAdvanceResponseDto>> getMyAdvance(
             @PathVariable UUID id,
             @AuthenticationPrincipal UserPrincipal principal) {
@@ -69,7 +69,7 @@ public class SalaryAdvanceController {
      * Get repayment history for a specific advance of the authenticated employee.
      */
     @GetMapping("/{id}/repayments")
-    @PreAuthorize("hasAuthority('EMPLOYEE')")
+    @PreAuthorize("hasAnyRole('EMPLOYEE', 'MANAGER', 'HR_MANAGER', 'COMPANY_ADMIN', 'SUPER_ADMIN')")
     public ResponseEntity<ApiResponse<List<SalaryAdvanceRepayment>>> getMyRepayments(
             @PathVariable UUID id,
             @AuthenticationPrincipal UserPrincipal principal) {
@@ -83,7 +83,7 @@ public class SalaryAdvanceController {
      * Cancel a salary advance request (employee or HR/Admin). Only allowed for REQUESTED advances.
      */
     @PostMapping("/{id}/cancel")
-    @PreAuthorize("hasAuthority('EMPLOYEE') or hasAuthority('ADMIN') or hasAuthority('HR_MANAGER')")
+    @PreAuthorize("hasAnyRole('EMPLOYEE', 'MANAGER', 'HR_MANAGER', 'COMPANY_ADMIN', 'SUPER_ADMIN')")
     public ResponseEntity<ApiResponse<SalaryAdvanceResponseDto>> cancelAdvance(
             @PathVariable UUID id,
             @AuthenticationPrincipal UserPrincipal principal) {
@@ -96,7 +96,7 @@ public class SalaryAdvanceController {
      * List all salary advances for the tenant (HR/Admin).
      */
     @GetMapping
-    @PreAuthorize("hasAuthority('ADMIN') or hasAuthority('HR_MANAGER')")
+    @PreAuthorize("hasAnyRole('COMPANY_ADMIN', 'ADMIN', 'HR_MANAGER', 'SUPER_ADMIN')")
     public ResponseEntity<ApiResponse<List<SalaryAdvanceResponseDto>>> listAllForTenant(
             @AuthenticationPrincipal UserPrincipal principal) {
         List<SalaryAdvanceResponseDto> list = salaryAdvanceService.listAllForTenant(principal.getTenantId());
@@ -107,7 +107,7 @@ public class SalaryAdvanceController {
      * Approve a salary advance request (HR/Admin).
      */
     @PostMapping("/{id}/approve")
-    @PreAuthorize("hasAuthority('ADMIN') or hasAuthority('HR_MANAGER')")
+    @PreAuthorize("hasAnyRole('COMPANY_ADMIN', 'ADMIN', 'HR_MANAGER', 'SUPER_ADMIN')")
     public ResponseEntity<ApiResponse<SalaryAdvanceResponseDto>> approveAdvance(
             @PathVariable UUID id,
             @AuthenticationPrincipal UserPrincipal principal) {
@@ -119,7 +119,7 @@ public class SalaryAdvanceController {
      * Reject a salary advance request (HR/Admin).
      */
     @PostMapping("/{id}/reject")
-    @PreAuthorize("hasAuthority('ADMIN') or hasAuthority('HR_MANAGER')")
+    @PreAuthorize("hasAnyRole('COMPANY_ADMIN', 'ADMIN', 'HR_MANAGER', 'SUPER_ADMIN')")
     public ResponseEntity<ApiResponse<SalaryAdvanceResponseDto>> rejectAdvance(
             @PathVariable UUID id,
             @AuthenticationPrincipal UserPrincipal principal) {

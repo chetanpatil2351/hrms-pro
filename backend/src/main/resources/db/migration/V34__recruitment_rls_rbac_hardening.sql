@@ -34,6 +34,13 @@ DECLARE
 
     rec                 RECORD;
 
+    norm_using          TEXT;
+    norm_check          TEXT;
+    v27_canonical       CONSTANT TEXT :=
+        '((current_setting(''app.current_tenant_id''::text, true) IS NOT NULL) AND (current_setting(''app.current_tenant_id''::text, true) <> ''''::text) AND (tenant_id = (NULLIF(current_setting(''app.current_tenant_id''::text, true), ''''::text))::uuid))';
+    v34_canonical       CONSTANT TEXT :=
+        '((NULLIF(current_setting(''app.current_tenant_id''::text, true), ''''::text) IS NOT NULL) AND (tenant_id = (NULLIF(current_setting(''app.current_tenant_id''::text, true), ''''::text))::uuid))';
+
     perm_code           TEXT;
     perm_missing        BOOLEAN := FALSE;
 BEGIN
@@ -162,28 +169,48 @@ BEGIN
                     tbl;
             END IF;
 
+            IF policy_count <> 1 THEN
+                RAISE EXCEPTION
+                    'Manual review required: public.% has % policies alongside expected policy %. Permissive policies OR-combine; refusing to proceed.',
+                    tbl,
+                    policy_count,
+                    expected_policy;
+            END IF;
+
             ----------------------------------------------------------------
-            -- Do not pretend that a substring check proves semantic
-            -- equivalence. Preserve the existing policy and stop here.
+            -- Verify exact canonical pg_get_expr() equivalence against
+            -- known-safe V27 or V34 tenant isolation expressions.
+            -- No substring/LIKE matching; any unexpected expression fails closed.
             ----------------------------------------------------------------
 
-            RAISE EXCEPTION
-                'Manual review required: existing policy % on public.% passed metadata checks, but this migration cannot safely prove semantic equivalence of its USING and WITH CHECK expressions. USING: %, WITH CHECK: %. No policy was modified.',
-                expected_policy,
+            norm_using := regexp_replace(btrim(rec.using_expression), '\s+', ' ', 'g');
+            norm_check := regexp_replace(btrim(rec.check_expression), '\s+', ' ', 'g');
+
+            IF norm_using IS DISTINCT FROM norm_check
+               OR norm_using NOT IN (v27_canonical, v34_canonical) THEN
+                RAISE EXCEPTION
+                    'Manual review required: existing policy % on public.% passed metadata checks, but its USING/WITH CHECK expressions do not match verified canonical tenant isolation. USING: %, WITH CHECK: %. No policy was modified.',
+                    expected_policy,
+                    tbl,
+                    rec.using_expression,
+                    rec.check_expression;
+            END IF;
+
+            RAISE NOTICE
+                'Policy preflight passed for public.%: existing policy % matches verified canonical tenant isolation.',
                 tbl,
-                rec.using_expression,
-                rec.check_expression;
+                expected_policy;
+        ELSE
+            ------------------------------------------------------------------
+            -- If we reach here, the table has no policies at all.
+            -- It is safe to create the expected policy without introducing
+            -- an additional permissive policy alongside existing policies.
+            ------------------------------------------------------------------
+
+            RAISE NOTICE
+                'Policy preflight passed for public.%: no existing policies.',
+                tbl;
         END IF;
-
-        ------------------------------------------------------------------
-        -- If we reach here, the table has no policies at all.
-        -- It is safe to create the expected policy without introducing
-        -- an additional permissive policy alongside existing policies.
-        ------------------------------------------------------------------
-
-        RAISE NOTICE
-            'Policy preflight passed for public.%: no existing policies.',
-            tbl;
     END LOOP;
 
     ----------------------------------------------------------------------
@@ -300,6 +327,20 @@ BEGIN
         INTO policy_count
         FROM pg_policy p
         WHERE p.polrelid = rel_oid;
+
+        SELECT COUNT(*)
+        INTO expected_count
+        FROM pg_policy p
+        WHERE p.polrelid = rel_oid
+          AND p.polname = expected_policy;
+
+        IF policy_count = 1 AND expected_count = 1 THEN
+            RAISE NOTICE
+                'Preserving verified tenant-isolation policy % on public.%.',
+                expected_policy,
+                tbl;
+            CONTINUE;
+        END IF;
 
         IF policy_count <> 0 THEN
             RAISE EXCEPTION

@@ -9,7 +9,8 @@ import java.util.UUID;
 
 /**
  * Repository for {@link SalaryAdvanceRepayment}.
- * All queries are tenant‑scoped; the project does not use automatic row‑level security.
+ * Queries are tenant-scoped at the application level.
+ * PostgreSQL Row-Level Security is also enabled for this table.
  */
 @Repository
 public interface SalaryAdvanceRepaymentRepository extends JpaRepository<SalaryAdvanceRepayment, UUID> {
@@ -29,4 +30,9 @@ public interface SalaryAdvanceRepaymentRepository extends JpaRepository<SalaryAd
      * Used to avoid duplicate deductions in the same payroll run.
      */
     boolean existsByAdvance_IdAndPayrollRun_Id(UUID advanceId, UUID payrollRunId);
+    boolean existsByAdvance_IdAndPayrollRun_IdAndTenantId(
+        UUID advanceId,
+        UUID payrollRunId,
+        UUID tenantId
+);
 }

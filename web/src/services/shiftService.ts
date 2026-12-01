@@ -119,6 +119,12 @@ export async function getShiftAssignments(page = 0, size = 20) {
   );
 }
 
+export async function getEmployeeShiftAssignments(employeeId: string) {
+  return apiRequest<ApiResponse<ShiftAssignment[]>>(
+    `/shifts/assignments/employee/${employeeId}`
+  );
+}
+
 export async function assignShift(data: ShiftAssignmentRequest) {
   return apiRequest<ApiResponse<ShiftAssignment>>('/shifts/assignments', {
     method: 'POST',

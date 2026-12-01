@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { getMyPayslips, getPayslipById, type PayslipDto } from '../../services/payrollService';
+import { downloadPayslip, getMyPayslips, getPayslipById, type PayslipDto } from '../../services/payrollService';
 import { formatCurrency, formatDate, getMonthName } from '../../payroll/payrollUtils';
 
 interface ParsedPayslipLineItem {
@@ -28,6 +28,7 @@ export default function MyPayslip() {
   const [selectedPayslip, setSelectedPayslip] = useState<PayslipDto | null>(null);
   const [loading, setLoading] = useState(true);
   const [detailLoading, setDetailLoading] = useState(false);
+  const [downloadingId, setDownloadingId] = useState<string | null>(null);
   const [error, setError] = useState('');
 
   async function loadPayslips() {
@@ -64,6 +65,18 @@ export default function MyPayslip() {
       setError(err instanceof Error ? err.message : 'Failed to load payslip details');
     } finally {
       setDetailLoading(false);
+    }
+  }
+
+  async function handleDownloadPdf(p: PayslipDto) {
+    setDownloadingId(p.id);
+    setError('');
+    try {
+      await downloadPayslip(p.employeeId, p.payrollPeriodId, `payslip_${p.payslipNumber}.pdf`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to download payslip PDF');
+    } finally {
+      setDownloadingId(null);
     }
   }
 
@@ -116,14 +129,24 @@ export default function MyPayslip() {
                   <td><span className="badge badge-active">{p.paymentStatus}</span></td>
                   <td>{formatDate(p.issueDate)}</td>
                   <td>
-                    <button
-                      type="button"
-                      className="action-link-btn"
-                      onClick={() => void openDetail(p.id)}
-                      disabled={detailLoading}
-                    >
-                      View / Print
-                    </button>
+                    <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                      <button
+                        type="button"
+                        className="action-link-btn"
+                        onClick={() => void openDetail(p.id)}
+                        disabled={detailLoading}
+                      >
+                        View
+                      </button>
+                      <button
+                        type="button"
+                        className="action-link-btn"
+                        onClick={() => void handleDownloadPdf(p)}
+                        disabled={downloadingId === p.id}
+                      >
+                        {downloadingId === p.id ? 'Downloading...' : '⬇️ PDF'}
+                      </button>
+                    </div>
                   </td>
                 </tr>
               ))}
@@ -193,6 +216,14 @@ export default function MyPayslip() {
             <div className="modal-actions">
               <button type="button" className="secondary-btn" onClick={() => setSelectedPayslip(null)}>
                 Close
+              </button>
+              <button
+                type="button"
+                className="secondary-btn"
+                onClick={() => void handleDownloadPdf(selectedPayslip)}
+                disabled={downloadingId === selectedPayslip.id}
+              >
+                {downloadingId === selectedPayslip.id ? 'Downloading...' : '⬇️ Download PDF'}
               </button>
               <button type="button" className="primary-btn" onClick={() => window.print()}>
                 🖨️ Print Payslip

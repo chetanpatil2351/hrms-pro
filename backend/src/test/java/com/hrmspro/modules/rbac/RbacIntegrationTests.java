@@ -15,6 +15,7 @@ import com.hrmspro.modules.tenant.dto.CreateTenantRequest;
 import com.hrmspro.modules.tenant.dto.TenantResponseDto;
 import com.hrmspro.modules.user.AppUser;
 import com.hrmspro.modules.user.AppUserRepository;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -24,7 +25,7 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.test.context.ActiveProfiles;
-import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.util.HashSet;
 import java.util.List;
@@ -37,7 +38,6 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 
 @SpringBootTest
 @ActiveProfiles("test")
-@Transactional
 class RbacIntegrationTests {
 
     @Autowired
@@ -64,6 +64,9 @@ class RbacIntegrationTests {
     @Autowired
     private RbacTestHelper rbacTestHelper;
 
+    @Autowired
+    private TransactionTemplate transactionTemplate;
+
     private UUID tenantId;
     private UUID adminUserId;
 
@@ -88,6 +91,11 @@ class RbacIntegrationTests {
                 .build());
         tenantId = tenant.getId();
         TenantContext.setTenantId(tenantId);
+    }
+
+    @AfterEach
+    void tearDown() {
+        TenantContext.clear();
     }
 
     @Test
@@ -225,13 +233,15 @@ class RbacIntegrationTests {
                 .build();
         RoleDto roleDto = roleService.createCustomRole(tenantId, adminUserId, createReq);
 
-        Role role = roleRepository.findById(roleDto.getId()).orElseThrow();
-        AppUser admin = userRepository.findById(adminUserId).orElseThrow();
-        TenantMembership membership = membershipRepository.findByUserIdAndTenantId(admin.getId(), tenantId).orElseThrow();
-        Set<Role> roles = new HashSet<>(membership.getRoles());
-        roles.add(role);
-        membership.setRoles(roles);
-        membershipRepository.save(membership);
+        transactionTemplate.executeWithoutResult(status -> {
+            Role role = roleRepository.findById(roleDto.getId()).orElseThrow();
+            AppUser admin = userRepository.findById(adminUserId).orElseThrow();
+            TenantMembership membership = membershipRepository.findByUserIdAndTenantId(admin.getId(), tenantId).orElseThrow();
+            Set<Role> roles = new HashSet<>(membership.getRoles());
+            roles.add(role);
+            membership.setRoles(roles);
+            membershipRepository.save(membership);
+        });
 
         assertThrows(IllegalStateException.class, () ->
                 roleService.deleteCustomRole(tenantId, roleDto.getId(), adminUserId));

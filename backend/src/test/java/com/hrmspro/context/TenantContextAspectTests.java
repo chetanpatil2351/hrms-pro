@@ -1,20 +1,20 @@
 package com.hrmspro.context;
 
+import com.hrmspro.common.context.EventRecorder;
+import com.hrmspro.common.context.RlsContextService;
 import com.hrmspro.common.context.TenantContext;
 import com.hrmspro.common.context.TenantContextAspect;
 import jakarta.persistence.EntityManager;
-import jakarta.persistence.Query;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
-
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.EnableAspectJAutoProxy;
+import org.springframework.test.context.ActiveProfiles;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.TransactionException;
@@ -25,9 +25,7 @@ import org.springframework.transaction.support.DefaultTransactionStatus;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.core.Ordered;
-import org.springframework.test.context.ActiveProfiles;
 import org.springframework.transaction.config.TransactionManagementConfigUtils;
-import org.springframework.transaction.support.TransactionSynchronization;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -41,54 +39,30 @@ class TenantContextAspectTests {
     static class TestConfig {
         @Bean
         public PlatformTransactionManager transactionManager() {
-            AbstractPlatformTransactionManager txManager = new AbstractPlatformTransactionManager() {
+            return new AbstractPlatformTransactionManager() {
                 @Override
-                protected Object doGetTransaction() throws TransactionException {
-                    return new Object();
-                }
-
+                protected Object doGetTransaction() throws TransactionException { return new Object(); }
                 @Override
-                protected void doBegin(Object transaction, TransactionDefinition definition) throws TransactionException {
-                    // No-op in-memory transaction begin
-                }
-
+                protected void doBegin(Object transaction, TransactionDefinition definition) {}
                 @Override
-                protected void doCommit(DefaultTransactionStatus status) throws TransactionException {
-                    // No-op in-memory transaction commit
-                }
-
+                protected void doCommit(DefaultTransactionStatus status) {}
                 @Override
-                protected void doRollback(DefaultTransactionStatus status) throws TransactionException {
-                    // No-op in-memory transaction rollback
-                }
+                protected void doRollback(DefaultTransactionStatus status) {}
             };
-            txManager.setTransactionSynchronization(AbstractPlatformTransactionManager.SYNCHRONIZATION_ALWAYS);
-            return txManager;
         }
-
         @Bean
-        public TransactionTemplate transactionTemplate(PlatformTransactionManager transactionManager) {
-            return new TransactionTemplate(transactionManager);
-        }
-
+        public TransactionTemplate transactionTemplate(PlatformTransactionManager tm) { return new TransactionTemplate(tm); }
         @Bean
-        public TestService testService() {
-            return new TestService();
-        }
-
-        // Provide a simple EventRecorder bean for the test context
+        public TestService testService() { return new TestService(); }
         @Bean
-        public com.hrmspro.common.context.EventRecorder eventRecorder() {
-            return new com.hrmspro.common.context.EventRecorder();
-        }
+        public EventRecorder eventRecorder() { return new EventRecorder(); }
     }
 
     static class TestService {
-    @Autowired
-    private com.hrmspro.common.context.EventRecorder eventRecorder;
+        @Autowired
+        private EventRecorder eventRecorder;
         @Transactional
         public String doWork() {
-            // dummy business logic; could be anything
             if (!TransactionSynchronizationManager.isActualTransactionActive()) {
                 throw new IllegalStateException("No active transaction");
             }
@@ -97,92 +71,60 @@ class TenantContextAspectTests {
         }
     }
 
-    @Autowired
-    private TestService testService;
+    @Autowired private TestService testService;
+    @Autowired private EventRecorder eventRecorder;
+    @Autowired private org.springframework.context.ApplicationContext applicationContext;
+    @Autowired private TransactionTemplate transactionTemplate;
 
-    @MockBean
-    private EntityManager entityManager;
-
-    @Autowired
-    private com.hrmspro.common.context.EventRecorder eventRecorder;
-
-    @Autowired
-    private org.springframework.context.ApplicationContext applicationContext;
-
-    @Autowired
-    private TransactionTemplate transactionTemplate;
+    @MockBean private EntityManager entityManager;
+    @MockBean private RlsContextService rlsContextService;
 
     @BeforeEach
-    void setUp() {
-        TenantContext.clear(); // ensure no leftover tenant
-        eventRecorder.clear();
-    }
+    void setUp() { TenantContext.clear(); eventRecorder.clear(); }
 
     @Test
     void whenTenantIdPresent_andSetConfigSucceeds_thenMethodExecutes() {
-        // Arrange
         TenantContext.setTenantId(java.util.UUID.randomUUID());
-        Query mockQuery = Mockito.mock(Query.class);
-        Mockito.when(entityManager.createNativeQuery(Mockito.anyString()))
-                .thenReturn(mockQuery);
-        Mockito.when(mockQuery.setParameter(Mockito.eq("tenantId"), Mockito.any()))
-                .thenReturn(mockQuery);
-        Mockito.when(mockQuery.getSingleResult()).thenReturn(1L);
-        // Record tenantSet after successful set_config
-        Mockito.doAnswer(invocation -> {
-            eventRecorder.record("tenantSet");
-            return 1L;
-        }).when(mockQuery).getSingleResult();
-
-        // Act & Assert
+        Mockito.doAnswer(inv -> { eventRecorder.record("tenantSet"); return null; })
+                .when(rlsContextService).setTenantId(Mockito.any());
         assertDoesNotThrow(() -> {
             String result = testService.doWork();
             assertEquals("ok", result);
         });
-        // Verify event order: tenantSet then business
         assertEquals(java.util.List.of("tenantSet", "business"), eventRecorder.getEvents());
     }
 
     @Test
     void whenTenantIdPresent_andSetConfigFails_thenExceptionPropagatesAndTransactionRollsBack() {
-        // Arrange
+        // Verify that a failure in set_config causes the transaction to be rolled back.
         TenantContext.setTenantId(java.util.UUID.randomUUID());
-        Query mockQuery = Mockito.mock(Query.class);
-        Mockito.when(entityManager.createNativeQuery(Mockito.anyString()))
-                .thenReturn(mockQuery);
-        Mockito.when(mockQuery.setParameter(Mockito.eq("tenantId"), Mockito.any()))
-                .thenReturn(mockQuery);
-        Mockito.when(mockQuery.getSingleResult())
-                .thenThrow(new RuntimeException("set_config failed"));
-
-        // Register synchronization within an active transaction and verify rollback on failure
-        java.util.concurrent.atomic.AtomicBoolean rolledBack = new java.util.concurrent.atomic.AtomicBoolean(false);
-
-        // Act & Assert
-        RuntimeException ex = assertThrows(RuntimeException.class, () ->
-                transactionTemplate.execute(status -> {
-                    TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-                        @Override
-                        public void afterCompletion(int completionStatus) {
-                            if (completionStatus == TransactionSynchronization.STATUS_ROLLED_BACK) {
-                                rolledBack.set(true);
-                            }
-                        }
-                    });
-                    return testService.doWork();
-                }));
+        Mockito.doThrow(new RuntimeException("set_config failed")).when(rlsContextService).setTenantId(Mockito.any());
+        java.util.concurrent.atomic.AtomicReference<Integer> syncStatus = new java.util.concurrent.atomic.AtomicReference<>(org.springframework.transaction.support.TransactionSynchronization.STATUS_UNKNOWN);
+        RuntimeException ex = assertThrows(RuntimeException.class, () -> {
+            transactionTemplate.execute(status -> {
+                // Register a synchronization to capture the transaction completion status.
+                org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(new org.springframework.transaction.support.TransactionSynchronization() {
+                    @Override public void afterCompletion(int status) { syncStatus.set(status); }
+                    // No‑op other callbacks
+                    @Override public void beforeCommit(boolean readOnly) {}
+                    @Override public void beforeCompletion() {}
+                    @Override public void flush() {}
+                    @Override public void resume() {}
+                    @Override public void suspend() {}
+                });
+                testService.doWork();
+                return null;
+            });
+        });
         assertTrue(ex.getMessage().contains("set_config failed"));
-        // Verify rollback occurred
-        assertTrue(rolledBack.get(), "Transaction should have been rolled back");
+        assertEquals(org.springframework.transaction.support.TransactionSynchronization.STATUS_ROLLED_BACK, syncStatus.get(), "Transaction should be rolled back on failure");
     }
 
     @Test
     void transactionAdvisorOrderIsCorrect() {
-        // Retrieve the transaction advisor bean by its known name
         Object advisor = applicationContext.getBean(TransactionManagementConfigUtils.TRANSACTION_ADVISOR_BEAN_NAME);
-        assertTrue(advisor instanceof Ordered, "Advisor should implement Ordered");
+        assertTrue(advisor instanceof Ordered);
         int order = ((Ordered) advisor).getOrder();
-        // Expected order is LOWEST_PRECEDENCE - 1 according to Spring documentation
         assertEquals(Ordered.LOWEST_PRECEDENCE - 1, order,
                 "Transaction advisor order should be LOWEST_PRECEDENCE - 1");
     }

@@ -34,6 +34,26 @@ CREATE UNIQUE INDEX IF NOT EXISTS uq_goals_tenant_employee_title
 -- -------------------------------------------------
 -- 2. KPIs table
 -- -------------------------------------------------
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1
+        FROM pg_constraint c
+        JOIN pg_class t ON c.conrelid = t.oid
+        JOIN pg_namespace n ON t.relnamespace = n.oid
+        WHERE n.nspname = 'public'
+          AND t.relname = 'departments'
+          AND c.contype IN ('p', 'u')
+          AND c.conkey = ARRAY[
+              (SELECT a.attnum FROM pg_attribute a WHERE a.attrelid = t.oid AND a.attname = 'tenant_id'),
+              (SELECT a.attnum FROM pg_attribute a WHERE a.attrelid = t.oid AND a.attname = 'id')
+          ]
+    ) THEN
+        ALTER TABLE public.departments
+            ADD CONSTRAINT uq_departments_tenant_id_id UNIQUE (tenant_id, id);
+    END IF;
+END $$;
+
 CREATE TABLE IF NOT EXISTS kpis (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE RESTRICT,
@@ -84,7 +104,8 @@ CREATE TABLE IF NOT EXISTS review_cycles (
     active BOOLEAN NOT NULL DEFAULT TRUE,
     created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    CONSTRAINT uq_review_cycle_name UNIQUE (tenant_id, name)
+    CONSTRAINT uq_review_cycle_name UNIQUE (tenant_id, name),
+    CONSTRAINT uq_review_cycles_tenant_id_id UNIQUE (tenant_id, id)
 );
 -- Ensure only one active cycle per tenant
 CREATE UNIQUE INDEX IF NOT EXISTS uq_active_cycle_per_tenant

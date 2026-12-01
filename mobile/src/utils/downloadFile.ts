@@ -1,24 +1,58 @@
-import * as FileSystem from 'expo-file-system';
+
+import * as FileSystem from 'expo-file-system/legacy';
 import * as Sharing from 'expo-sharing';
 import { Alert } from 'react-native';
+import { API_BASE_URL, getAccessToken } from '../services/api';
 
-/**
- * Downloads a file from a given endpoint URL and saves it locally.
- * After download, attempts to share/open the file via Expo Sharing.
- * @param url Remote URL (relative to API base) to download.
- * @param fallbackFileName Name for the saved file if content‑disposition not provided.
- */
-export async function downloadFile(url: string, fallbackFileName: string): Promise<void> {
+export async function downloadFile(
+  endpoint: string,
+  fallbackFileName: string
+): Promise<void> {
   try {
-    const destUri = `${(FileSystem as any).documentDirectory ?? ''}${fallbackFileName}`;
-    const { uri } = await FileSystem.downloadAsync(url, destUri);
-    if (await Sharing.isAvailableAsync()) {
-      await Sharing.shareAsync(uri);
-    } else {
-      Alert.alert('Download complete', `File saved to ${uri}`);
+    const token = await getAccessToken();
+
+    if (!token) {
+      throw new Error('Authentication token not found');
     }
-  } catch (e) {
-    console.error('File download failed', e);
-    Alert.alert('Error', 'Failed to download file');
+
+    const directory = FileSystem.documentDirectory;
+
+    if (!directory) {
+      throw new Error('Document directory is unavailable');
+    }
+
+    const baseUrl = API_BASE_URL.replace(/\/$/, '');
+    const path = endpoint.replace(/^\//, '');
+    const fileUrl = `${baseUrl}/${path}`;
+
+    const safeFileName = fallbackFileName.replace(/[<>:"/\\|?*]/g, '_');
+    const destination = `${directory}${safeFileName}`;
+
+    const result = await FileSystem.downloadAsync(
+      fileUrl,
+      destination,
+      {
+        headers: {
+          Authorization: `Bearer ${token}`,
+        },
+      }
+    );
+
+    if (result.status < 200 || result.status >= 300) {
+      throw new Error(`Download failed with status ${result.status}`);
+    }
+
+    if (await Sharing.isAvailableAsync()) {
+      await Sharing.shareAsync(result.uri);
+    } else {
+      Alert.alert('Download complete', `File saved to ${result.uri}`);
+    }
+  } catch (error) {
+    console.error('File download failed:', error);
+    Alert.alert(
+      'Download failed',
+      error instanceof Error ? error.message : 'Unable to download file'
+    );
+    throw error;
   }
 }

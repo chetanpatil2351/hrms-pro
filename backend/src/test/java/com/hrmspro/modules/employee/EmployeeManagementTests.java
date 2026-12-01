@@ -1,5 +1,6 @@
 package com.hrmspro.modules.employee;
 
+import com.hrmspro.common.context.TenantContext;
 import com.hrmspro.modules.auth.dto.RegisterRequest;
 import com.hrmspro.modules.auth.dto.UserProfileDto;
 import com.hrmspro.modules.auth.service.AuthService;
@@ -11,6 +12,7 @@ import com.hrmspro.modules.tenant.dto.BranchDto;
 import com.hrmspro.modules.tenant.dto.CreateTenantRequest;
 import com.hrmspro.modules.tenant.dto.DepartmentDto;
 import com.hrmspro.modules.tenant.dto.TenantResponseDto;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -19,7 +21,6 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.test.context.ActiveProfiles;
-import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDate;
 import java.util.List;
@@ -30,7 +31,6 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 
 @SpringBootTest
 @ActiveProfiles("test")
-@Transactional
 class EmployeeManagementTests {
 
     @Autowired
@@ -65,8 +65,9 @@ class EmployeeManagementTests {
 
     @BeforeEach
     void setUp() {
+        String suffix = UUID.randomUUID().toString().substring(0, 8);
         hrUser = authService.register(RegisterRequest.builder()
-                .email("hr.manager@test.com")
+                .email("hr.manager." + suffix + "@test.com")
                 .password("SecurePass123!")
                 .firstName("Sarah")
                 .lastName("Connor")
@@ -74,16 +75,16 @@ class EmployeeManagementTests {
 
         tenantA = tenantService.createTenant(hrUser.getId(), CreateTenantRequest.builder()
                 .name("Skynet Systems")
-                .subdomain("skynet")
-                .companyCode("SKY")
-                .email("admin@skynet.com")
+                .subdomain("skynet-" + suffix)
+                .companyCode("SKY" + suffix.toUpperCase())
+                .email("admin@skynet-" + suffix + ".com")
                 .build());
 
         tenantB = tenantService.createTenant(hrUser.getId(), CreateTenantRequest.builder()
                 .name("Resistance Corp")
-                .subdomain("resistance")
-                .companyCode("RES")
-                .email("admin@resistance.com")
+                .subdomain("resistance-" + suffix)
+                .companyCode("RES" + suffix.toUpperCase())
+                .email("admin@resistance-" + suffix + ".com")
                 .build());
 
         branchA = tenantService.createBranch(tenantA.getId(), BranchDto.builder()
@@ -96,6 +97,11 @@ class EmployeeManagementTests {
                 .code("ROB")
                 .branchId(branchA.getId())
                 .build());
+    }
+
+    @AfterEach
+    void tearDown() {
+        TenantContext.clear();
     }
 
     @Test
@@ -120,7 +126,7 @@ class EmployeeManagementTests {
         EmployeeResponseDto response = employeeService.createEmployee(tenantA.getId(), hrUser.getId(), request);
 
         assertThat(response.getId()).isNotNull();
-        assertThat(response.getEmployeeCode()).startsWith("SKY-");
+        assertThat(response.getEmployeeCode()).startsWith(tenantA.getCompanyCode() + "-");
         assertThat(response.getFullName()).isEqualTo("John R Connor");
         assertThat(response.getPanNumberMasked()).isEqualTo("ABXXXXXX4F");
         assertThat(response.getAadhaarNumberMasked()).isEqualTo("XXXX-XXXX-9012");

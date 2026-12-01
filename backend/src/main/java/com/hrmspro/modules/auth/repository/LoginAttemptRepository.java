@@ -23,6 +23,9 @@ public interface LoginAttemptRepository extends JpaRepository<LoginAttempt, UUID
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     Optional<LoginAttempt> findByUserId(UUID userId);
 
+    @Query("SELECT la FROM LoginAttempt la WHERE la.userId = :userId")
+    Optional<LoginAttempt> findReadOnlyByUserId(@Param("userId") UUID userId);
+
     @Modifying
     @Transactional
     @Query("DELETE FROM LoginAttempt la WHERE (la.lockedUntil < :cutoff) OR (la.failedCount = 0 AND la.lastFailedAt < :cutoff)")

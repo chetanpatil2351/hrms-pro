@@ -20,19 +20,19 @@ import com.hrmspro.modules.tenant.dto.InviteMemberRequest;
 import com.hrmspro.modules.tenant.dto.InvitationResponseDto;
 import com.hrmspro.modules.tenant.dto.AcceptInvitationRequest;
 import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.DisplayName;
-import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.dao.DataAccessException;
 import org.springframework.security.authentication.BadCredentialsException;
-import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.test.context.ActiveProfiles;
-import org.springframework.transaction.PlatformTransactionManager;
-import org.springframework.transaction.TransactionDefinition;
-import org.springframework.transaction.support.TransactionTemplate;
+import org.junit.jupiter.api.DisplayName;
 
+import org.testcontainers.containers.PostgreSQLContainer;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.Statement;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
@@ -40,11 +40,43 @@ import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.test.context.ActiveProfiles;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.TransactionTemplate;
 
 @SpringBootTest
-@ActiveProfiles("dev")
+@ActiveProfiles("test")
+@Testcontainers
 @EnabledIfEnvironmentVariable(named = "PG_TEST_ENABLED", matches = "true")
 class PostgresRlsAndOnboardingIntegrationTest {
+
+    @Container
+    static PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>("postgres:15-alpine")
+            .withDatabaseName("hrms_db")
+            .withUsername("postgres")
+            .withPassword("postgres")
+            .withInitScript("testcontainers/init-db.sql");
+
+    @DynamicPropertySource
+    static void datasourceProperties(DynamicPropertyRegistry registry) {
+        // Application datasource – restricted role "hrms_app"
+        registry.add("spring.datasource.url", postgres::getJdbcUrl);
+        registry.add("spring.datasource.driver-class-name", () -> "org.postgresql.Driver");
+        registry.add("spring.datasource.username", () -> "hrms_app");
+        registry.add("spring.datasource.password", () -> "hrms_app_test_password");// empty password as created by migration
+        // Flyway runs with privileged migration_owner role
+        registry.add("spring.flyway.url", postgres::getJdbcUrl);
+        registry.add("spring.flyway.user", () -> "postgres");
+        registry.add("spring.flyway.password", () -> "postgres");
+        registry.add("spring.flyway.enabled", () -> true);
+        registry.add("spring.jpa.hibernate.ddl-auto", () -> "none");
+    }
 
     @Autowired
     private JdbcTemplate jdbcTemplate;
@@ -79,6 +111,23 @@ class PostgresRlsAndOnboardingIntegrationTest {
     @AfterEach
     void clearTenantContext() {
         TenantContext.clear();
+    }
+
+    private void ensureLoginAttemptsTableExists() throws Exception {
+        try (Connection conn = DriverManager.getConnection(postgres.getJdbcUrl(), "postgres", "postgres");
+             Statement stmt = conn.createStatement()) {
+            stmt.execute("""
+                    CREATE TABLE IF NOT EXISTS public.login_attempts (
+                        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+                        user_id UUID NOT NULL UNIQUE,
+                        failed_count INTEGER NOT NULL DEFAULT 0,
+                        locked_until TIMESTAMPTZ,
+                        last_failed_at TIMESTAMPTZ
+                    )
+                    """);
+            stmt.execute("CREATE INDEX IF NOT EXISTS idx_login_attempt_user ON public.login_attempts (user_id)");
+            stmt.execute("GRANT SELECT, INSERT, UPDATE, DELETE ON public.login_attempts TO hrms_app");
+        }
     }
 
     private TransactionTemplate newTx() {
@@ -140,7 +189,7 @@ class PostgresRlsAndOnboardingIntegrationTest {
 
     @Test
     @DisplayName("PostgreSQL RLS enforces default-deny, cross-tenant isolation, onboarding, employee creation, and rollback")
-    void postgresRlsAndOnboardingEndToEnd() {
+    void postgresRlsAndOnboardingEndToEnd() throws Exception {
         String suffix = UUID.randomUUID().toString().substring(0, 8);
         UserProfileDto ownerA = authService.register(RegisterRequest.builder()
                 .email("pg.a." + suffix + "@example.com")
@@ -155,26 +204,88 @@ class PostgresRlsAndOnboardingIntegrationTest {
                 .lastName("TenantB")
                 .build());
 
-        // 1. Onboard two distinct tenants in separate transactions and verify TenantContext is cleared
-        TenantResponseDto tenantA = newTx().execute(status -> tenantService.createTenant(
+        // 1. Onboard two distinct tenants in independent REQUIRES_NEW transactions and verify TenantContext is cleared
+        TenantResponseDto tenantA = tenantService.createTenant(
                 ownerA.getId(),
                 CreateTenantRequest.builder()
                         .name("PG Alpha " + suffix)
                         .subdomain("pg-a-" + suffix)
                         .companyCode("PA" + suffix.substring(0, 4).toUpperCase())
                         .email("a." + suffix + "@example.com")
-                        .build()));
+                        .build());
         assertThat(TenantContext.getTenantId()).isNull();
 
-        TenantResponseDto tenantB = newTx().execute(status -> tenantService.createTenant(
+        TenantResponseDto tenantB = tenantService.createTenant(
                 ownerB.getId(),
                 CreateTenantRequest.builder()
                         .name("PG Beta " + suffix)
                         .subdomain("pg-b-" + suffix)
                         .companyCode("PB" + suffix.substring(0, 4).toUpperCase())
                         .email("b." + suffix + "@example.com")
-                        .build()));
+                        .build());
         assertThat(TenantContext.getTenantId()).isNull();
+
+        // Verify default Head Office branch creation succeeded under PostgreSQL RLS for both tenants
+        newTx().executeWithoutResult(status -> {
+            jdbcTemplate.queryForObject("SELECT set_config('app.current_tenant_id', ?, true)",
+                    String.class, tenantA.getId().toString());
+            Map<String, Object> branchA = jdbcTemplate.queryForMap(
+                    "SELECT name, code, tenant_id FROM public.branches WHERE tenant_id = ?",
+                    tenantA.getId());
+            assertThat(branchA.get("name")).isEqualTo("Head Office");
+            assertThat(branchA.get("code")).isEqualTo("HO");
+        });
+        newTx().executeWithoutResult(status -> {
+            jdbcTemplate.queryForObject("SELECT set_config('app.current_tenant_id', ?, true)",
+                    String.class, tenantB.getId().toString());
+            Map<String, Object> branchB = jdbcTemplate.queryForMap(
+                    "SELECT name, code, tenant_id FROM public.branches WHERE tenant_id = ?",
+                    tenantB.getId());
+            assertThat(branchB.get("name")).isEqualTo("Head Office");
+            assertThat(branchB.get("code")).isEqualTo("HO");
+        });
+
+        // Verify a pre-existing parent TenantContext (and parent transaction's DB RLS context)
+        // is preserved and restored after an inner REQUIRES_NEW createTenant() completes.
+        UserProfileDto ownerC = authService.register(RegisterRequest.builder()
+                .email("pg.c." + suffix + "@example.com")
+                .password("SecurePass123!")
+                .firstName("Charlie")
+                .lastName("TenantC")
+                .build());
+        TenantContext.setTenantId(tenantA.getId());
+        try {
+            TenantResponseDto tenantC = newTx().execute(status -> {
+                jdbcTemplate.queryForObject("SELECT set_config('app.current_tenant_id', ?, true)",
+                        String.class, tenantA.getId().toString());
+
+                TenantResponseDto createdC = tenantService.createTenant(
+                        ownerC.getId(),
+                        CreateTenantRequest.builder()
+                                .name("PG Gamma " + suffix)
+                                .subdomain("pg-c-" + suffix)
+                                .companyCode("PC" + suffix.substring(0, 4).toUpperCase())
+                                .email("c." + suffix + "@example.com")
+                                .build());
+
+                assertThat(TenantContext.getTenantId()).isEqualTo(tenantA.getId());
+                String parentDbTenant = jdbcTemplate.queryForObject(
+                        "SELECT current_setting('app.current_tenant_id', true)", String.class);
+                assertThat(parentDbTenant).isEqualTo(tenantA.getId().toString());
+                return createdC;
+            });
+            assertThat(TenantContext.getTenantId()).isEqualTo(tenantA.getId());
+            newTx().executeWithoutResult(status -> {
+                jdbcTemplate.queryForObject("SELECT set_config('app.current_tenant_id', ?, true)",
+                        String.class, tenantC.getId().toString());
+                Integer branchCCount = jdbcTemplate.queryForObject(
+                        "SELECT COUNT(*) FROM public.branches WHERE tenant_id = ?",
+                        Integer.class, tenantC.getId());
+                assertThat(branchCCount).isEqualTo(1);
+            });
+        } finally {
+            TenantContext.clear();
+        }
 
         // The new user-scoped SELECT policy exposes only this user's own memberships
         // before a tenant has been selected (login bootstrap).
@@ -239,8 +350,12 @@ class PostgresRlsAndOnboardingIntegrationTest {
             int deletedB = jdbcTemplate.update(
                     "DELETE FROM public.subscriptions WHERE id = ?", subBId);
             assertThat(deletedB).isZero();
+        });
 
-            // Service-layer cross-tenant access also blocked
+        // Service-layer cross-tenant access and duplicate subscription creation each run in
+        // their own transaction so expected exceptions roll back cleanly without poisoning an outer tx.
+        TenantContext.setTenantId(tenantA.getId());
+        try {
             assertThrows(RuntimeException.class, () -> subscriptionService.getSubscription(tenantA.getId(), subBId));
             assertThrows(RuntimeException.class, () -> subscriptionService.updateSubscription(
                     tenantA.getId(), subBId, UpdateSubscriptionRequest.builder().autoRenew(false).build()));
@@ -254,7 +369,9 @@ class PostgresRlsAndOnboardingIntegrationTest {
                             .planCode("FREE_TRIAL")
                             .billingInterval(BillingInterval.MONTHLY)
                             .build()));
-        });
+        } finally {
+            TenantContext.clear();
+        }
 
         // 5. Employee creation succeeds for eligible trial tenant under Tenant A context
         TenantContext.setTenantId(tenantA.getId());
@@ -308,6 +425,7 @@ class PostgresRlsAndOnboardingIntegrationTest {
         assertThat(acceptedMembershipCount).isEqualTo(1);
 
         // 7. Login and refresh-token rotation work without an Authorization bearer token.
+        ensureLoginAttemptsTableExists();
         AuthResponse initialAuth = authService.login(LoginRequest.builder()
                 .email(ownerA.getEmail())
                 .password("SecurePass123!")
@@ -325,8 +443,10 @@ class PostgresRlsAndOnboardingIntegrationTest {
                 RefreshTokenRequest.builder().refreshToken(rotatedAuth.getRefreshToken()).build()));
 
         // 8. Rollback test: deactivating FREE_TRIAL rolls back entire onboarding in PostgreSQL
+        // and restores pre-existing parent TenantContext after REQUIRES_NEW rollback.
         Plan freeTrial = planRepository.findByCode("FREE_TRIAL").orElseThrow();
         String rollbackSubdomain = "pg-rb-" + suffix;
+        TenantContext.setTenantId(tenantA.getId());
         try {
             newTx().executeWithoutResult(status -> {
                 freeTrial.setActive(false);
@@ -334,17 +454,19 @@ class PostgresRlsAndOnboardingIntegrationTest {
             });
 
             assertThrows(IllegalStateException.class, () ->
-                    newTx().execute(status -> tenantService.createTenant(
+                    tenantService.createTenant(
                             ownerA.getId(),
                             CreateTenantRequest.builder()
                                     .name("PG Rollback " + suffix)
                                     .subdomain(rollbackSubdomain)
                                     .companyCode("PR" + suffix.substring(0, 4).toUpperCase())
                                     .email("rb." + suffix + "@example.com")
-                                    .build())));
+                                    .build()));
 
+            assertThat(TenantContext.getTenantId()).isEqualTo(tenantA.getId());
             assertThat(tenantRepository.findBySubdomain(rollbackSubdomain)).isEmpty();
         } finally {
+            TenantContext.clear();
             newTx().executeWithoutResult(status -> {
                 Plan restored = planRepository.findByCode("FREE_TRIAL").orElseThrow();
                 restored.setActive(true);

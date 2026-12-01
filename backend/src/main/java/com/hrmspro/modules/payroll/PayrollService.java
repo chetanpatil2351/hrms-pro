@@ -57,6 +57,7 @@ public class PayrollService {
     private final ObjectMapper objectMapper;
     private final PayslipPdfService payslipPdfService;
     private final com.hrmspro.modules.tenant.TenantRepository tenantRepository;
+    private final com.hrmspro.modules.reimbursement.ReimbursementService reimbursementService;
 
     private UUID getRequiredTenantId() {
         UUID tenantId = TenantContext.getTenantId();
@@ -88,20 +89,28 @@ public class PayrollService {
         LocalDate periodEnd = run.getPayrollPeriod().getEndDate();
 
         for (SalaryAdvance advance : eligibleAdvances) {
-            // Only advances belonging to the current employee
-            if (!advance.getEmployee().getId().equals(runEmp.getEmployee().getId())) {
+
+        // Only advances belonging to the current employee
+        if (!advance.getEmployee().getId()
+                .equals(runEmp.getEmployee().getId())) {
                 continue;
-            }
-            // Repayment must have started
-            if (advance.getRepaymentStartDate() == null ||
+        }
+
+
+        // Repayment must have started
+        if (advance.getRepaymentStartDate() == null ||
                 advance.getRepaymentStartDate().isAfter(periodEnd)) {
                 continue;
-            }
-            // Prevent duplicate deductions for the same payroll run
-            if (salaryAdvanceRepaymentRepository.existsByAdvance_IdAndPayrollRun_Id(
-                    advance.getId(), run.getId())) {
+        }
+
+        // Prevent duplicate deductions using tenant-scoped verification
+        if (salaryAdvanceRepaymentRepository
+                .existsByAdvance_IdAndPayrollRun_IdAndTenantId(
+                        advance.getId(),
+                        run.getId(),
+                        tenantId)) {
                 continue;
-            }
+        }
 
             // Determine deduction amount – never exceed outstanding balance
             BigDecimal installment = advance.getInstallmentAmount();
@@ -315,7 +324,6 @@ public PayrollPreviewDto previewPayrollRun(UUID periodId) {
     List<PayrollPreviewDto.EmployeePayrollSummaryDto> summaries = new ArrayList<>();
 
     for (Employee emp : employees) {
-        try {
             PayrollCalculationEngine.CalculationResult calc =
                     calculationEngine.calculateEmployeePayroll(tenantId, emp, period);
 
@@ -349,11 +357,7 @@ public PayrollPreviewDto previewPayrollRun(UUID periodId) {
             totalDeductions = totalDeductions.add(calc.getTotalDeductions());
             totalNet = totalNet.add(calc.getNetSalary());
 
-        } catch (Exception ex) {
-            log.warn("Skipping payroll preview for employee {}: {}",
-                    emp.getEmployeeCode(), ex.getMessage());
         }
-    }
 
     return PayrollPreviewDto.builder()
             .periodId(period.getId())
@@ -556,7 +560,7 @@ public PayrollPreviewDto previewPayrollRun(UUID periodId) {
         List<PayrollRunResultDto.FailedEmployeeDto> failures = new ArrayList<>();
 
         for (Employee emp : employees) {
-            try {
+        
 
                 PayrollCalculationEngine.CalculationResult calc =
                         calculationEngine.calculateEmployeePayroll(tenantId, emp, period);
@@ -584,54 +588,80 @@ public PayrollPreviewDto previewPayrollRun(UUID periodId) {
                     lineItemRepository.save(li);
                 }
 
+                
+                applySalaryAdvanceRepayments(runEmp, run, tenantId);
+
+                // Fetch final persisted payroll line items after advance deduction.
+                List<PayrollLineItem> finalLineItems =
+                        lineItemRepository.findByPayrollRunEmployeeId(runEmp.getId());
+
+                // Update the calculation snapshot with final payroll values.
+                Map<String, Object> snapshotData =
+                        objectMapper.readValue(
+                                calc.getSnapshotJson(),
+                                new TypeReference<Map<String, Object>>() {}
+                        );
+
+                BigDecimal salaryAdvanceDeduction =
+                        runEmp.getTotalDeductions().subtract(calc.getTotalDeductions());
+
+                snapshotData.put("totalDeductions", runEmp.getTotalDeductions());
+                snapshotData.put("netSalary", runEmp.getNetSalary());
+                snapshotData.put("salaryAdvanceRepaymentDeduction", salaryAdvanceDeduction);
+
                 PayrollCalculationSnapshot snapshot =
                         PayrollCalculationSnapshot.builder()
                                 .payrollRunEmployee(runEmp)
-                                .snapshotJson(calc.getSnapshotJson())
+                                .snapshotJson(objectMapper.writeValueAsString(snapshotData))
                                 .build();
 
                 snapshot.setTenantId(tenantId);
                 snapshotRepository.save(snapshot);
 
-                applySalaryAdvanceRepayments(runEmp, run, tenantId);
+                List<PayrollAdjustment> pendingAdjustments = adjustmentRepository
+                        .findByTenantIdAndEmployeeIdAndIsProcessedFalse(tenantId, emp.getId());
+                for (PayrollAdjustment adj : pendingAdjustments) {
+                    if (adj.getPayrollPeriod() == null) {
+                        adj.setPayrollPeriod(period);
+                        adjustmentRepository.save(adj);
+                    }
+                }
                 runTotalGross = runTotalGross.add(calc.getGrossEarnings());
                 runTotalDeductions = runTotalDeductions.add(calc.getTotalDeductions());
                 runTotalNet = runTotalNet.add(calc.getNetSalary());
                 runTotalEmployerCost =
                         runTotalEmployerCost.add(calc.getEmployerContributions());
 
-                List<PayrollRunResultDto.LineItemDto> lineItemDtos =
-                        calc.getLineItems().stream()
-                                .map(li -> PayrollRunResultDto.LineItemDto.builder()
-                                        .componentCode(li.getComponentCode())
-                                        .componentName(li.getComponentName())
-                                        .type(li.getType())
-                                        .amount(li.getAmount())
-                                        .build())
-                                .collect(Collectors.toList());
+                
+        List<PayrollRunResultDto.LineItemDto> lineItemDtos =
+                finalLineItems.stream()
+                        .map(li -> PayrollRunResultDto.LineItemDto.builder()
+                                .componentCode(li.getComponentCode())
+                                .componentName(li.getComponentName())
+                                .type(li.getType())
+                                .amount(li.getAmount())
+                                .build())
+                        .collect(Collectors.toList());
 
-                summaries.add(
-                        PayrollRunResultDto.EmployeePayrollSummaryDto.builder()
-                                .employeeId(emp.getId())
-                                .employeeCode(emp.getEmployeeCode())
-                                .employeeName(emp.getFirstName()
-                                        + " " + emp.getLastName())
-                                .totalDays(calc.getTotalDaysInMonth())
-                                .payableDays(calc.getPayableDays())
-                                .unpaidLeaveDays(calc.getUnpaidLeaveDays())
-                                .grossEarnings(calc.getGrossEarnings())
-                                .totalDeductions(calc.getTotalDeductions())
-                                .employerContributions(calc.getEmployerContributions())
-                                .netSalary(calc.getNetSalary())
-                                .lineItems(lineItemDtos)
-                                .build()
-                );
+        summaries.add(
+                PayrollRunResultDto.EmployeePayrollSummaryDto.builder()
+                        .employeeId(emp.getId())
+                        .employeeCode(emp.getEmployeeCode())
+                        .employeeName(emp.getFirstName()
+                                + " " + emp.getLastName())
+                        .totalDays(runEmp.getTotalDays())
+                        .payableDays(runEmp.getPayableDays())
+                        .unpaidLeaveDays(runEmp.getUnpaidLeaveDays())
+                        .grossEarnings(runEmp.getGrossEarnings())
+                        .totalDeductions(runEmp.getTotalDeductions())
+                        .employerContributions(runEmp.getEmployerContributions())
+                        .netSalary(runEmp.getNetSalary())
+                        .lineItems(lineItemDtos)
+                        .build()
+        );
 
-            } catch (Exception ex) {
-                log.warn("Skipping payroll calculation for employee {}: {}",
-                        emp.getEmployeeCode(), ex.getMessage());
-                failures.add(new PayrollRunResultDto.FailedEmployeeDto(emp.getEmployeeCode(), ex.getMessage()));
-            }
+
+           
         }
 
         // Adjust aggregate totals to include salary‑advance repayments
@@ -815,6 +845,9 @@ public PayrollPreviewDto previewPayrollRun(UUID periodId) {
             adj.setIsProcessed(true);
             adjustmentRepository.save(adj);
         }
+
+        PayrollRun latestRunForReimb = runs.isEmpty() ? null : runs.get(0);
+        reimbursementService.markPaidForPayroll(tenantId, period, latestRunForReimb, adjustments);
 
         return toPeriodDto(period);
     }

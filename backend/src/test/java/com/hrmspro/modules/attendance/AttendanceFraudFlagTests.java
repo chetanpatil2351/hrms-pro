@@ -1,5 +1,6 @@
 package com.hrmspro.modules.attendance;
 
+import com.hrmspro.common.context.TenantContext;
 import com.hrmspro.modules.attendance.dto.*;
 import com.hrmspro.modules.auth.dto.RegisterRequest;
 import com.hrmspro.modules.auth.dto.UserProfileDto;
@@ -10,6 +11,7 @@ import com.hrmspro.modules.tenant.TenantService;
 import com.hrmspro.modules.tenant.dto.BranchDto;
 import com.hrmspro.modules.tenant.dto.CreateTenantRequest;
 import com.hrmspro.modules.tenant.dto.TenantResponseDto;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -19,7 +21,7 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.test.context.ActiveProfiles;
-import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.LocalDate;
 import java.util.UUID;
@@ -37,7 +39,6 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
  */
 @SpringBootTest
 @ActiveProfiles("test")
-@Transactional
 class AttendanceFraudFlagTests {
 
     @Autowired private AttendanceService attendanceService;
@@ -48,6 +49,7 @@ class AttendanceFraudFlagTests {
     @Autowired private EmployeeService employeeService;
     @Autowired private TenantService tenantService;
     @Autowired private AuthService authService;
+    @Autowired private TransactionTemplate transactionTemplate;
 
     // HQ geofence – Bangalore Tech Park
     private static final double HQ_LAT = 12.9716;
@@ -59,8 +61,10 @@ class AttendanceFraudFlagTests {
 
     @BeforeEach
     void setUp() {
+        String suffix = UUID.randomUUID().toString().substring(0, 8);
+        String email = "fraud.test.emp." + suffix + "@corp.com";
         userProfile = authService.register(RegisterRequest.builder()
-                .email("fraud.test.emp@corp.com")
+                .email(email)
                 .password("Password123!")
                 .firstName("Frank")
                 .lastName("Castle")
@@ -68,9 +72,9 @@ class AttendanceFraudFlagTests {
 
         tenant = tenantService.createTenant(userProfile.getId(), CreateTenantRequest.builder()
                 .name("Punisher Corp")
-                .subdomain("punisher")
-                .companyCode("PUN")
-                .email("admin@punisher.com")
+                .subdomain("punisher-" + suffix)
+                .companyCode("PUN" + suffix.toUpperCase())
+                .email("admin@punisher-" + suffix + ".com")
                 .build());
 
         branch = tenantService.createBranch(tenant.getId(), BranchDto.builder()
@@ -81,7 +85,7 @@ class AttendanceFraudFlagTests {
         employeeService.createEmployee(tenant.getId(), userProfile.getId(), CreateEmployeeRequest.builder()
                 .firstName("Frank")
                 .lastName("Castle")
-                .workEmail("fraud.test.emp@corp.com")
+                .workEmail(email)
                 .joiningDate(LocalDate.now())
                 .designation("Security Director")
                 .branchId(branch.getId())
@@ -96,6 +100,11 @@ class AttendanceFraudFlagTests {
                 .radiusMeters(100)
                 .policyMode("STRICT")
                 .build());
+    }
+
+    @AfterEach
+    void tearDown() {
+        TenantContext.clear();
     }
 
     // -------------------------------------------------------------------------
@@ -153,29 +162,32 @@ class AttendanceFraudFlagTests {
     @Test
     @DisplayName("Consecutive geofence failures raise a GEOFENCE_FAILURE fraud flag at threshold")
     void testConsecutiveGeofenceFailuresRaiseFlag() {
-        // Location far outside geofence (Chennai ~350km away)
-        CheckInRequest outsideReq = CheckInRequest.builder()
-                .latitude(13.0827)
-                .longitude(80.2707)
-                .accuracyMeters(10.0)
-                .build();
+        transactionTemplate.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            // Location far outside geofence (Chennai ~350km away)
+            CheckInRequest outsideReq = CheckInRequest.builder()
+                    .latitude(13.0827)
+                    .longitude(80.2707)
+                    .accuracyMeters(10.0)
+                    .build();
 
-        // Default threshold is 3; trigger 3 failures
-        for (int i = 0; i < 3; i++) {
-            assertThrows(AccessDeniedException.class, () ->
-                    attendanceService.checkIn(tenant.getId(), userProfile.getId(), outsideReq)
-            );
-        }
+            // Default threshold is 3; trigger 3 failures
+            for (int i = 0; i < 3; i++) {
+                assertThrows(AccessDeniedException.class, () ->
+                        attendanceService.checkIn(tenant.getId(), userProfile.getId(), outsideReq)
+                );
+            }
 
-        // A GEOFENCE_FAILURE fraud flag should now exist
-        Page<AttendanceFraudFlag> flags = fraudFlagRepository.findWithFilters(
-                tenant.getId(), null, null, "GEOFENCE_FAILURE",
-                PageRequest.of(0, 10));
+            // A GEOFENCE_FAILURE fraud flag should now exist
+            Page<AttendanceFraudFlag> flags = fraudFlagRepository.findWithFilters(
+                    tenant.getId(), null, null, "GEOFENCE_FAILURE",
+                    PageRequest.of(0, 10));
 
-        assertThat(flags.getTotalElements())
-                .as("A GEOFENCE_FAILURE fraud flag must be created after 3 consecutive failures")
-                .isGreaterThanOrEqualTo(1);
-        assertThat(flags.getContent().get(0).getSeverity()).isEqualTo("HIGH");
+            assertThat(flags.getTotalElements())
+                    .as("A GEOFENCE_FAILURE fraud flag must be created after 3 consecutive failures")
+                    .isGreaterThanOrEqualTo(1);
+            assertThat(flags.getContent().get(0).getSeverity()).isEqualTo("HIGH");
+        });
     }
 
     // -------------------------------------------------------------------------
@@ -225,9 +237,11 @@ class AttendanceFraudFlagTests {
     @Test
     @DisplayName("Fraud flags are strictly isolated per tenant")
     void testFraudFlagTenantIsolation() {
+        String suffix = UUID.randomUUID().toString().substring(0, 8);
+        String email2 = "fraud.tenant2." + suffix + "@corp.com";
         // Create a second tenant and employee
         UserProfileDto user2 = authService.register(RegisterRequest.builder()
-                .email("fraud.tenant2@corp.com")
+                .email(email2)
                 .password("Password123!")
                 .firstName("Tony")
                 .lastName("Stark")
@@ -235,9 +249,9 @@ class AttendanceFraudFlagTests {
 
         TenantResponseDto tenant2 = tenantService.createTenant(user2.getId(), CreateTenantRequest.builder()
                 .name("Stark Industries")
-                .subdomain("stark")
-                .companyCode("STK")
-                .email("admin@stark.com")
+                .subdomain("stark-" + suffix)
+                .companyCode("STK" + suffix.toUpperCase())
+                .email("admin@stark-" + suffix + ".com")
                 .build());
 
         BranchDto branch2 = tenantService.createBranch(tenant2.getId(), BranchDto.builder()
@@ -248,7 +262,7 @@ class AttendanceFraudFlagTests {
         employeeService.createEmployee(tenant2.getId(), user2.getId(), CreateEmployeeRequest.builder()
                 .firstName("Tony")
                 .lastName("Stark")
-                .workEmail("fraud.tenant2@corp.com")
+                .workEmail(email2)
                 .joiningDate(LocalDate.now())
                 .designation("CEO")
                 .branchId(branch2.getId())

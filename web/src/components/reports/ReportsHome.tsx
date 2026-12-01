@@ -23,7 +23,7 @@ import { getPeriods, type PayrollPeriodDto } from '../../services/payrollService
 import { getSummaryMetrics, listAllExpenses, type ExpenseSummaryDto, type ExpenseResponseDto } from '../../services/expenseService';
 import { listAllForTenant, type SalaryAdvanceResponseDto } from '../../services/salaryAdvanceService';
 import { getAttendanceHistory, type AttendanceResponseDto } from '../../services/attendanceService';
-import { downloadFile } from '../../utils/api';
+import { downloadFile } from '../../services/api';
 
 import { downloadCsv } from '../../utils/csvExport';
 import { hasRole } from '../../services/authService';
@@ -33,7 +33,7 @@ export const ReportsHome: React.FC = () =>  {
   const isHrOrAdmin = hasRole(['COMPANY_ADMIN', 'HR_MANAGER', 'ADMIN', 'PAYROLL_MANAGER', 'ACCOUNTANT', 'BRANCH_MANAGER', 'SUPER_ADMIN']);
   // Helper to download binary files (XLSX/PDF)
   const download = (endpoint: string, filename: string) => {
-    downloadFile(endpoint, filename).catch(err => console.error('Download failed', err));
+    downloadFile(endpoint, filename).catch((err: unknown) => console.error('Download failed', err));
   };
 
   const [activeTab, setActiveTab] = useState<'leave' | 'workforce' | 'payroll' | 'expenses' | 'attendance'>(

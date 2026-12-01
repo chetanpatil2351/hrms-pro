@@ -8,6 +8,7 @@ import com.hrmspro.modules.auth.service.AuthService;
 import com.hrmspro.modules.rbac.Role;
 import com.hrmspro.modules.rbac.RoleRepository;
 import com.hrmspro.modules.tenant.dto.*;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -17,7 +18,6 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.test.context.ActiveProfiles;
-import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
 import java.util.UUID;
@@ -27,7 +27,6 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 
 @SpringBootTest
 @ActiveProfiles("test")
-@Transactional
 class CompanyManagementFullTests {
 
     @Autowired
@@ -83,6 +82,11 @@ class CompanyManagementFullTests {
 
         List<BranchDto> branches = tenantService.getBranches(tenantId);
         headOfficeBranch = branches.get(0);
+    }
+
+    @AfterEach
+    void tearDown() {
+        TenantContext.clear();
     }
 
     @Test

@@ -1,5 +1,9 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
-import { cancelAdvance } from '../../services/salaryAdvanceService';
+import {
+  cancelAdvance,
+  getMyAdvances,
+  type SalaryAdvanceResponseDto,
+} from '../../services/salaryAdvanceService';
 import { formatCurrency, formatDate } from '../../payroll/payrollUtils';
 import { SalaryAdvanceRequestModal } from './SalaryAdvanceRequestModal';
 import { SalaryAdvanceDetailModal } from './SalaryAdvanceDetailModal';

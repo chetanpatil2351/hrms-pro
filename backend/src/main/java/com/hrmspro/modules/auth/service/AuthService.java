@@ -114,15 +114,32 @@ public class AuthService {
 
         TenantMembership activeMembership = null;
         if (request.getTenantId() != null) {
+            // Explicit tenantId supplied – ensure an ACTIVE membership exists for that tenant and the tenant itself is active.
             activeMembership = memberships.stream()
                     .filter(m -> m.getTenantId().equals(request.getTenantId()) && "ACTIVE".equalsIgnoreCase(m.getStatus()))
                     .findFirst()
                     .orElseThrow(() -> new BadCredentialsException("No active membership found for the requested company"));
-        } else if (!memberships.isEmpty()) {
-            activeMembership = memberships.stream()
+        } else {
+            // No tenantId supplied – evaluate the user's active memberships.
+            List<TenantMembership> activeMemberships = memberships.stream()
                     .filter(m -> "ACTIVE".equalsIgnoreCase(m.getStatus()))
-                    .findFirst()
-                    .orElseThrow(() -> new BadCredentialsException("No active company membership is available"));
+                    .collect(Collectors.toList());
+            if (activeMemberships.isEmpty()) {
+                if (!memberships.isEmpty()) {
+                    throw new BadCredentialsException(
+                            "No active company membership is available"
+                    );
+                }
+
+                // Preserve tenant-less login for users with no memberships.
+                activeMembership = null;
+            }else if (activeMemberships.size() == 1) {
+                // Exactly one active membership – use it.
+                activeMembership = activeMemberships.get(0);
+            } else {
+                // Multiple active memberships – require explicit tenant selection.
+                throw new BadCredentialsException("User belongs to multiple active companies; specify tenantId");
+            }
         }
 
         UUID activeTenantId = activeMembership != null ? activeMembership.getTenantId() : null;

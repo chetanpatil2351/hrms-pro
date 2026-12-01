@@ -6,6 +6,8 @@ import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
+import jakarta.persistence.LockModeType;
+import org.springframework.data.jpa.repository.Lock;
 
 import java.util.List;
 import java.util.Optional;
@@ -27,6 +29,18 @@ public interface SalaryAdvanceRepository extends JpaRepository<SalaryAdvance, UU
     Optional<SalaryAdvance> findByIdAndTenantId(UUID id, UUID tenantId);
 
     /**
+     * Fetch and lock a salary advance during payroll recovery.
+     * Prevents concurrent transactions from updating the same advance.
+     */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT s FROM SalaryAdvance s " +
+        "WHERE s.id = :id AND s.tenantId = :tenantId")
+    Optional<SalaryAdvance> findByIdAndTenantIdForUpdate(
+            @Param("id") UUID id,
+            @Param("tenantId") UUID tenantId
+    );
+
+    /**
      * Find all advances for a given employee within a tenant.
      */
     List<SalaryAdvance> findByEmployee_IdAndTenantId(UUID employeeId, UUID tenantId);
@@ -45,6 +59,7 @@ public interface SalaryAdvanceRepository extends JpaRepository<SalaryAdvance, UU
      * Find advances that are approved or active and still have an outstanding balance.
      * This is used by the payroll engine to recover amounts.
      */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT s FROM SalaryAdvance s " +
             "WHERE s.tenantId = :tenantId " +
             "AND (s.status = com.hrmspro.modules.payroll.entity.SalaryAdvanceStatus.APPROVED " +

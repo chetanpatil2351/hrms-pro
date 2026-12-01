@@ -20,13 +20,14 @@ import com.hrmspro.modules.tenant.TenantService;
 import com.hrmspro.modules.tenant.dto.BranchDto;
 import com.hrmspro.modules.tenant.dto.CreateTenantRequest;
 import com.hrmspro.modules.tenant.dto.TenantResponseDto;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.ActiveProfiles;
-import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
@@ -38,8 +39,12 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 
 @SpringBootTest
 @ActiveProfiles("test")
-@Transactional
 public class PayrollAndSalaryStructureTests {
+
+    @AfterEach
+    void tearDown() {
+        TenantContext.clear();
+    }
 
     @Autowired
     private SalaryStructureService salaryStructureService;
@@ -64,6 +69,9 @@ public class PayrollAndSalaryStructureTests {
 
     @Autowired
     private LeaveApplicationRepository leaveApplicationRepository;
+
+    @Autowired
+    private TransactionTemplate transactionTemplate;
 
     private UUID tenantId;
     private UUID adminUserId;
@@ -201,7 +209,8 @@ public class PayrollAndSalaryStructureTests {
     @Test
     @DisplayName("Should successfully create salary structure and validate components")
     void testCreateSalaryStructure() {
-        SalaryStructureDto fetched = salaryStructureService.getStructureById(standardStructure.getId());
+        SalaryStructureDto fetched = transactionTemplate.execute(
+                status -> salaryStructureService.getStructureById(standardStructure.getId()));
         assertThat(fetched).isNotNull();
         assertThat(fetched.getName()).isEqualTo("Standard Tech Structure");
         assertThat(fetched.getComponents()).hasSize(3);
@@ -269,7 +278,8 @@ public class PayrollAndSalaryStructureTests {
         );
 
         assertThat(revised.getVersion()).isEqualTo(2);
-        List<SalaryRevisionDto> revisions = salaryStructureService.getEmployeeRevisionHistory(testEmployee.getId());
+        List<SalaryRevisionDto> revisions = transactionTemplate.execute(
+                status -> salaryStructureService.getEmployeeRevisionHistory(testEmployee.getId()));
         assertThat(revisions).hasSize(2);
         assertThat(revisions.get(0).getNewAnnualCtc()).isEqualByComparingTo("1500000.00");
         assertThat(revisions.get(0).getRevisionReason()).isEqualTo("Annual Performance Promotion");

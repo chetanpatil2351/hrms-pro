@@ -100,6 +100,14 @@ export const approveAdvance = async (
 };
 
 /** Reject a salary‑advance request (HR/Admin) */
+export const rejectAdvance = async (
+  id: string
+): Promise<ApiResponse<SalaryAdvanceResponseDto>> => {
+  return apiRequest<ApiResponse<SalaryAdvanceResponseDto>>(
+    `/payroll/salary-advances/${id}/reject`,
+    { method: "POST" }
+  );
+};
 
 /** Cancel a salary‑advance request (employee or HR/Admin) */
 export const cancelAdvance = async (id: string): Promise<ApiResponse<SalaryAdvanceResponseDto>> => {

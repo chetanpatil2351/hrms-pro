@@ -15,7 +15,7 @@ describe('App.tsx Screen completeness & security invariants', () => {
     assert.ok(screenUnionMatch, 'Screen type union should be declared in App.tsx');
 
     const screenValues = [...screenUnionMatch[1].matchAll(/'([^']+)'/g)].map(m => m[1]);
-    assert.equal(screenValues.length, 21, 'Expected 21 Screen union values');
+    assert.equal(screenValues.length, 23, 'Expected 23 Screen union values');
 
     for (const value of screenValues) {
       assert.ok(

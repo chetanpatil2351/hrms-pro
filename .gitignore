@@ -23,3 +23,6 @@ Thumbs.db
 
 # Local backup files
 *.java.bak
+
+# Local backup archives
+*.zip

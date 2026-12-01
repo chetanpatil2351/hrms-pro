@@ -31,7 +31,7 @@ public class LoginAttemptService {
      */
     @Transactional(isolation = Isolation.REPEATABLE_READ, readOnly = true)
     public boolean isLocked(UUID userId) {
-        Optional<LoginAttempt> opt = loginAttemptRepository.findByUserId(userId);
+        Optional<LoginAttempt> opt = loginAttemptRepository.findReadOnlyByUserId(userId);
         if (opt.isEmpty()) {
             return false;
         }

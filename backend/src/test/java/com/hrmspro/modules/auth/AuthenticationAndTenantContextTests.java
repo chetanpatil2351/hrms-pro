@@ -19,12 +19,14 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.security.authentication.BadCredentialsException;
+import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
+import java.util.HashSet;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -32,6 +34,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 @SpringBootTest
 @ActiveProfiles("test")
 @Transactional
+@DirtiesContext(classMode = DirtiesContext.ClassMode.BEFORE_CLASS)
 class AuthenticationAndTenantContextTests {
 
     @Autowired
@@ -210,7 +213,7 @@ class AuthenticationAndTenantContextTests {
         TenantMembership m2 = TenantMembership.builder()
                 .user(user)
                 .status("ACTIVE")
-                .roles(Set.of(employeeRole))
+                .roles(new HashSet<>(Set.of(employeeRole)))
                 .build();
         m2.setTenantId(tenant2.getId());
         membershipRepository.save(m2);
@@ -278,7 +281,7 @@ class AuthenticationAndTenantContextTests {
         TenantMembership membership = TenantMembership.builder()
                 .user(user)
                 .status("ACTIVE")
-                .roles(Set.of(employeeRole))
+                .roles(new HashSet<>(Set.of(employeeRole)))
                 .build();
         membership.setTenantId(tenant1.getId());
         membership = membershipRepository.save(membership);
@@ -310,7 +313,7 @@ class AuthenticationAndTenantContextTests {
         TenantMembership membership = TenantMembership.builder()
                 .user(user)
                 .status("ACTIVE")
-                .roles(Set.of(employeeRole))
+                .roles(new HashSet<>(Set.of(employeeRole)))
                 .build();
         membership.setTenantId(tenant1.getId());
         membershipRepository.save(membership);
@@ -342,7 +345,7 @@ class AuthenticationAndTenantContextTests {
         TenantMembership membership = TenantMembership.builder()
                 .user(user)
                 .status("ACTIVE")
-                .roles(Set.of(employeeRole))
+                .roles(new HashSet<>(Set.of(employeeRole)))
                 .build();
         membership.setTenantId(tenant1.getId());
         membershipRepository.save(membership);

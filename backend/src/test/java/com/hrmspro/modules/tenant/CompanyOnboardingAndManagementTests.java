@@ -1,5 +1,6 @@
 package com.hrmspro.modules.tenant;
 
+import com.hrmspro.common.context.TenantContext;
 import com.hrmspro.common.exception.ResourceNotFoundException;
 import com.hrmspro.modules.auth.dto.RegisterRequest;
 import com.hrmspro.modules.auth.dto.UserProfileDto;
@@ -9,6 +10,7 @@ import com.hrmspro.modules.rbac.RoleRepository;
 import com.hrmspro.modules.tenant.dto.*;
 import com.hrmspro.modules.user.AppUser;
 import com.hrmspro.modules.user.AppUserRepository;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -16,7 +18,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.test.context.ActiveProfiles;
-import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.util.List;
 import java.util.UUID;
@@ -26,7 +28,6 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 
 @SpringBootTest
 @ActiveProfiles("test")
-@Transactional
 class CompanyOnboardingAndManagementTests {
 
     @Autowired
@@ -56,30 +57,41 @@ class CompanyOnboardingAndManagementTests {
     @Autowired
     private RoleRepository roleRepository;
 
+    @Autowired
+    private TransactionTemplate transactionTemplate;
+
     private UserProfileDto creatorUser;
     private UserProfileDto inviteeUser;
     private Role employeeRole;
+    private String suffix;
 
     @BeforeEach
     void setUp() {
+        suffix = UUID.randomUUID().toString().substring(0, 8);
         creatorUser = authService.register(RegisterRequest.builder()
-                .email("creator@enterprise.com")
+                .email("creator." + suffix + "@enterprise.com")
                 .password("Password123!")
                 .firstName("Boss")
                 .lastName("Man")
                 .build());
 
         inviteeUser = authService.register(RegisterRequest.builder()
-                .email("invitee@enterprise.com")
+                .email("invitee." + suffix + "@enterprise.com")
                 .password("Password123!")
                 .firstName("Staff")
                 .lastName("Member")
                 .build());
 
-        employeeRole = roleRepository.save(Role.builder()
-                .name("EMPLOYEE")
-                .isSystemRole(true)
-                .build());
+        employeeRole = roleRepository.findByNameAndTenantIdIsNull("EMPLOYEE")
+                .orElseGet(() -> roleRepository.save(Role.builder()
+                        .name("EMPLOYEE")
+                        .isSystemRole(true)
+                        .build()));
+    }
+
+    @AfterEach
+    void tearDown() {
+        TenantContext.clear();
     }
 
     @Test
@@ -87,8 +99,8 @@ class CompanyOnboardingAndManagementTests {
     void testCompanyOnboarding() {
         CreateTenantRequest request = CreateTenantRequest.builder()
                 .name("Stark Industries")
-                .subdomain("stark")
-                .companyCode("STRK")
+                .subdomain("stark-" + suffix)
+                .companyCode("STRK" + suffix.toUpperCase())
                 .email("contact@stark.com")
                 .city("New York")
                 .state("NY")
@@ -103,12 +115,14 @@ class CompanyOnboardingAndManagementTests {
         assertThat(tenant.getCurrentEmployeeCount()).isEqualTo(1L);
 
         // Verify membership & role
-        List<TenantMembership> memberships = membershipRepository.findByUserId(creatorUser.getId());
-        assertThat(memberships).hasSize(1);
-        TenantMembership m = memberships.get(0);
-        assertThat(m.getTenantId()).isEqualTo(tenant.getId());
-        assertThat(m.getStatus()).isEqualTo("ACTIVE");
-        assertThat(m.getRoles()).extracting(Role::getName).contains("COMPANY_ADMIN");
+        transactionTemplate.executeWithoutResult(status -> {
+            List<TenantMembership> memberships = membershipRepository.findByUserId(creatorUser.getId());
+            assertThat(memberships).hasSize(1);
+            TenantMembership m = memberships.get(0);
+            assertThat(m.getTenantId()).isEqualTo(tenant.getId());
+            assertThat(m.getStatus()).isEqualTo("ACTIVE");
+            assertThat(m.getRoles()).extracting(Role::getName).contains("COMPANY_ADMIN");
+        });
 
         // Verify default branch
         List<Branch> branches = branchRepository.findByTenantId(tenant.getId());

@@ -18,6 +18,7 @@ import com.hrmspro.modules.tenant.TenantService;
 import com.hrmspro.modules.tenant.dto.BranchDto;
 import com.hrmspro.modules.tenant.dto.CreateTenantRequest;
 import com.hrmspro.modules.tenant.dto.TenantResponseDto;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -29,7 +30,7 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.test.context.ActiveProfiles;
-import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.LocalDate;
 import java.util.List;
@@ -40,8 +41,12 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 @SpringBootTest
 @ActiveProfiles("test")
-@Transactional
 class NotificationIntegrationTests {
+
+    @AfterEach
+    void tearDown() {
+        TenantContext.clear();
+    }
 
     @Autowired
     private NotificationService notificationService;
@@ -57,6 +62,9 @@ class NotificationIntegrationTests {
 
     @Autowired
     private ApplicationEventPublisher eventPublisher;
+
+    @Autowired
+    private TransactionTemplate transactionTemplate;
 
     private UUID tenantAId;
     private UUID tenantBId;
@@ -406,23 +414,18 @@ class NotificationIntegrationTests {
     @DisplayName("10. Transaction rollback must not persist notification created via event")
     void transactionRollbackDoesNotPersistEventNotification() {
         // Publish event inside a transaction that will be rolled back
-        class TxService {
-            @Transactional
-            public void publishAndFail() {
-                NotificationEvent event = NotificationEvent.builder()
-                        .tenantId(tenantAId)
-                        .recipientId(empA1Dto.getId())
-                        .type(com.hrmspro.modules.notifications.NotificationType.GENERAL)
-                        .title("Temp")
-                        .message("Will be rolled back")
-                        .build();
-                eventPublisher.publishEvent(event);
-                // force rollback
-                throw new RuntimeException("force rollback");
-            }
-        }
-        TxService txService = new TxService();
-        assertThatThrownBy(txService::publishAndFail).isInstanceOf(RuntimeException.class);
+        assertThatThrownBy(() -> transactionTemplate.executeWithoutResult(status -> {
+            NotificationEvent event = NotificationEvent.builder()
+                    .tenantId(tenantAId)
+                    .recipientId(empA1Dto.getId())
+                    .type(com.hrmspro.modules.notifications.NotificationType.GENERAL)
+                    .title("Temp")
+                    .message("Will be rolled back")
+                    .build();
+            eventPublisher.publishEvent(event);
+            // force rollback
+            throw new RuntimeException("force rollback");
+        })).isInstanceOf(RuntimeException.class);
         // after rollback, no notification should exist for empA1
         Page<NotificationResponseDto> page = notificationService.getMyNotifications(null, null,
                 PageRequest.of(0, 10), empA1);

@@ -1,5 +1,6 @@
 package com.hrmspro.modules.attendance;
 
+import com.hrmspro.common.context.TenantContext;
 import com.hrmspro.modules.attendance.dto.*;
 import com.hrmspro.modules.auth.dto.RegisterRequest;
 import com.hrmspro.modules.auth.dto.UserProfileDto;
@@ -15,6 +16,7 @@ import com.hrmspro.modules.tenant.TenantService;
 import com.hrmspro.modules.tenant.dto.BranchDto;
 import com.hrmspro.modules.tenant.dto.CreateTenantRequest;
 import com.hrmspro.modules.tenant.dto.TenantResponseDto;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -22,7 +24,6 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.test.context.ActiveProfiles;
-import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDate;
 import java.util.List;
@@ -33,7 +34,6 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 
 @SpringBootTest
 @ActiveProfiles("test")
-@Transactional
 class AttendanceAndGeofencingTests {
 
     @Autowired
@@ -75,8 +75,10 @@ class AttendanceAndGeofencingTests {
 
     @BeforeEach
     void setUp() {
+        String suffix = UUID.randomUUID().toString().substring(0, 8);
+        String email = "att.emp." + suffix + "@enterprise.com";
         userProfile = authService.register(RegisterRequest.builder()
-                .email("att.emp@enterprise.com")
+                .email(email)
                 .password("Password123!")
                 .firstName("Peter")
                 .lastName("Parker")
@@ -84,9 +86,9 @@ class AttendanceAndGeofencingTests {
 
         tenant = tenantService.createTenant(userProfile.getId(), CreateTenantRequest.builder()
                 .name("Daily Bugle Media")
-                .subdomain("bugle")
-                .companyCode("BGL")
-                .email("admin@bugle.com")
+                .subdomain("bugle-" + suffix)
+                .companyCode("BGL" + suffix.toUpperCase())
+                .email("admin@bugle-" + suffix + ".com")
                 .build());
 
         branch = tenantService.createBranch(tenant.getId(), BranchDto.builder()
@@ -97,7 +99,7 @@ class AttendanceAndGeofencingTests {
         employee = employeeService.createEmployee(tenant.getId(), userProfile.getId(), CreateEmployeeRequest.builder()
                 .firstName("Peter")
                 .lastName("Parker")
-                .workEmail("att.emp@enterprise.com")
+                .workEmail(email)
                 .joiningDate(LocalDate.now())
                 .designation("Staff Photographer")
                 .branchId(branch.getId())
@@ -112,6 +114,11 @@ class AttendanceAndGeofencingTests {
                 .radiusMeters(100)
                 .policyMode("STRICT")
                 .build());
+    }
+
+    @AfterEach
+    void tearDown() {
+        TenantContext.clear();
     }
 
     @Test
@@ -337,9 +344,10 @@ class AttendanceAndGeofencingTests {
     @Test
     @DisplayName("Cross-tenant attendance access is prevented")
     void testCrossTenantAttendanceIsolation() {
+        String suffix = UUID.randomUUID().toString().substring(0, 8);
         // Create second tenant and user
         UserProfileDto tenantBUser = authService.register(RegisterRequest.builder()
-                .email("admin.tenantb@media.com")
+                .email("admin.tenantb." + suffix + "@media.com")
                 .password("Password123!")
                 .firstName("Clark")
                 .lastName("Kent")
@@ -347,9 +355,9 @@ class AttendanceAndGeofencingTests {
 
         TenantResponseDto tenantB = tenantService.createTenant(tenantBUser.getId(), CreateTenantRequest.builder()
                 .name("Daily Planet")
-                .subdomain("planet")
-                .companyCode("PLN")
-                .email("admin@planet.com")
+                .subdomain("planet-" + suffix)
+                .companyCode("PLN" + suffix.toUpperCase())
+                .email("admin@planet-" + suffix + ".com")
                 .build());
 
         // Attempt to check in using employee identity against tenant B
