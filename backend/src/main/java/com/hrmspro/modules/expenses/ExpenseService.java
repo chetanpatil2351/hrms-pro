@@ -284,11 +284,16 @@ public class ExpenseService {
             throw new IllegalArgumentException("A rejection reason is mandatory when rejecting an expense claim");
         }
 
-        // Prevent rejecting already reimbursed expenses
+        // Prevent rejecting expenses that are already approved, reimbursed, cancelled, or rejected
         if (expense.getStatus() == ExpenseStatus.REIMBURSED) {
             throw new IllegalStateException("Cannot reject an expense that has already been reimbursed");
         }
-
+        if (expense.getStatus() == ExpenseStatus.APPROVED) {
+            throw new IllegalStateException("Cannot reject an already approved expense; reverse or cancel the payroll adjustment first");
+        }
+        if (expense.getStatus() == ExpenseStatus.CANCELLED) {
+            throw new IllegalStateException("Cannot reject a cancelled expense claim");
+        }
         if (expense.getStatus() == ExpenseStatus.REJECTED) {
             throw new IllegalStateException("Expense claim is already rejected");
         }

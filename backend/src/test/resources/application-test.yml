@@ -10,6 +10,13 @@ spring:
   flyway:
     enabled: false
 
+# Tests run without a Redis container; the production health check still
+# includes Redis because this override exists only in the test profile.
+management:
+  health:
+    redis:
+      enabled: false
+
 app:
   jwt:
     # Test-only secret. Never use in production.

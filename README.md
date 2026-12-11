@@ -32,6 +32,18 @@ docker compose up --build -d
 - **Backend**: `cd backend && ./mvnw -B test` (set `PG_TEST_ENABLED=true` with Docker running to execute Testcontainers PostgreSQL RLS & Flyway integration tests via `./mvnw -B verify`).
 - **Web**: `cd web && npm ci && npm run build && npm test`
 
+### Core-Release Packaging
+
+The default development build remains the full build. The opt-in `core-release` Maven profile packages only the approved core modules and migrations:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build-core-release.ps1
+```
+
+Recruitment Java classes and the deferred migrations V33, V34, V34.1, V37, and V41 are excluded from that artifact. The historical Recruitment base migrations V25, V26, V27, and V27.1 remain because they are required prerequisites. See `docs/CORE_RELEASE_PACKAGING.md` for the Flyway 11.13.3/PostgreSQL 18 compatibility rationale, Docker build, verification, and deployment boundaries.
+
+Docker/PostgreSQL 18.6 verification passed for the 46-migration fresh install, image startup, authentication, database connectivity, and Hibernate schema validation. The artifact has no actuator or custom health endpoint, so health probes currently fail and remain a release blocker.
+
 ## Employee Reimbursement Module
 
 - **API Base**: `/api/v1/reimbursements`

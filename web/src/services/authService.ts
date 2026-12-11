@@ -130,6 +130,38 @@ export function getCurrentUserId(): string | null {
   return payload && typeof payload.sub === 'string' ? payload.sub : null;
 }
 
+/** Email claim from the current JWT, used only to pre-fill/guard the invitation UI. */
+export function getCurrentUserEmail(): string | null {
+  const payload = decodeJwtPayload(localStorage.getItem('accessToken'));
+  return payload && typeof payload.email === 'string' ? payload.email : null;
+}
+
+/**
+ * Refreshes company state after an invitation was accepted and switches to the
+ * invited company only. Never falls back to an unrelated membership.
+ * Identity and authorization stay server-side.
+ */
+export async function completeInvitationAcceptance(invitationTenantId: string): Promise<{
+  memberships: TenantMembership[];
+  session: AuthResponse;
+}> {
+  if (!invitationTenantId) {
+    throw new Error('The invited company could not be determined. Please reopen the invitation link.');
+  }
+
+  const memberships = await getMemberships();
+  const invitedMembership = memberships.find(m => m.tenantId === invitationTenantId);
+
+  if (!invitedMembership) {
+    throw new Error(
+      'Invitation accepted, but the new company is not available yet. Please retry company access.'
+    );
+  }
+
+  const session = await switchTenant(invitationTenantId);
+  return { memberships, session };
+}
+
 export function hasRole(roles: string | string[]): boolean {
   const userRoles = getUserRoles();
   const targetRoles = Array.isArray(roles) ? roles : [roles];

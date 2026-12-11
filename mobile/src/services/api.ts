@@ -135,6 +135,88 @@ const httpClient = axios.create({
   },
 });
 
+httpClient.interceptors.request.use(async (config) => {
+  if (!config.headers?.Authorization) {
+    const token = await getAccessToken();
+    if (token) {
+      config.headers.Authorization = `Bearer ${token}`;
+    }
+  }
+  return config;
+});
+
+let refreshPromise: Promise<string | null> | null = null;
+
+async function refreshAccessToken(): Promise<string | null> {
+  if (refreshPromise) {
+    return refreshPromise;
+  }
+
+  refreshPromise = (async () => {
+    const refreshToken = await getItem(REFRESH_TOKEN_KEY);
+    if (!refreshToken) {
+      await clearAuthStorage();
+      return null;
+    }
+
+    try {
+      const response = await axios.post<ApiResponse<{ accessToken?: string; refreshToken?: string }>>(
+        `${API_BASE_URL}/auth/refresh`,
+        { refreshToken },
+        { timeout: 15000, headers: { 'Content-Type': 'application/json' } }
+      );
+      const newAccessToken = response.data?.data?.accessToken;
+      const newRefreshToken = response.data?.data?.refreshToken;
+      if (!newAccessToken) {
+        await clearAuthStorage();
+        return null;
+      }
+      await setItem(ACCESS_TOKEN_KEY, newAccessToken);
+      if (newRefreshToken) {
+        await setItem(REFRESH_TOKEN_KEY, newRefreshToken);
+      }
+      return newAccessToken;
+    } catch {
+      await clearAuthStorage();
+      return null;
+    } finally {
+      refreshPromise = null;
+    }
+  })();
+
+  return refreshPromise;
+}
+
+httpClient.interceptors.response.use(
+  (response) => response,
+  async (error) => {
+    if (!axios.isAxiosError(error) || !error.config) {
+      return Promise.reject(error);
+    }
+
+    const originalRequest = error.config as AxiosRequestConfig & { _retry?: boolean };
+    const status = error.response?.status;
+    const url = originalRequest.url || '';
+
+    if (status === 401 && !originalRequest._retry && !url.includes('/auth/refresh')) {
+      originalRequest._retry = true;
+      const newToken = await refreshAccessToken();
+      if (newToken) {
+        originalRequest.headers = {
+          ...(originalRequest.headers || {}),
+          Authorization: `Bearer ${newToken}`,
+        };
+        return httpClient.request(originalRequest);
+      }
+    }
+
+    return Promise.reject(error);
+  }
+);
+
+export const apiClient = httpClient;
+export default httpClient;
+
 export async function apiRequest<T>(
   endpoint: string,
   config: AxiosRequestConfig = {}

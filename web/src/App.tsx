@@ -1,4 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
+import { ChangePasswordModal, ForgotResetPasswordView } from './components/security/PasswordRecoveryViews';
+import { AcceptInvitationView } from './components/security/AcceptInvitationView';
 import {
   login,
   getMemberships,
@@ -6,6 +8,8 @@ import {
   logout,
   hasRole,
   hasPermission,
+  completeInvitationAcceptance,
+  type AuthResponse,
   type TenantMembership,
 } from './services/authService';
 import {
@@ -54,6 +58,8 @@ import MyPayslip from './components/ess/MyPayslip';
 import Recruitment from './components/recruitment/Recruitment';
 import Performance from './components/performance/Performance';
 import Subscription from './components/subscription/Subscription';
+import HrAnalyticsDashboard from './components/analytics/HrAnalyticsDashboard';
+import SecuritySettingsView from './components/security/SecuritySettingsView';
 import Portal from './components/portal/Portal';
 import { MyExpensesView, AdminExpensesView } from './components/expenses';
 import { MyReimbursementsView, AdminReimbursementsView } from './components/reimbursements';
@@ -132,10 +138,25 @@ function App() {
     | 'recruitment'
     | 'performance'
     | 'subscription'
-    | 'portal';
+    | 'portal'
+    | 'analytics'
+    | 'security';
   const [screen, setScreen] = useState<Screen>(token && tenantId ? 'dashboard' : 'login');
+  const [showForgotPassword, setShowForgotPassword] = useState(false);
+  const [showAcceptInvitation, setShowAcceptInvitation] = useState(
+    () => window.location.pathname === '/accept-invitation'
+  );
+  const [initialInviteToken] = useState(
+    () => new URLSearchParams(window.location.search).get('token') ?? ''
+  );
+  const [showChangePassword, setShowChangePassword] = useState(false);
+  // Set only after an invitation was accepted, so a failed membership refresh can
+  // be retried without sending the single-use invitation token again.
+  const [acceptedInvitationTenantId, setAcceptedInvitationTenantId] = useState<string | null>(null);
 
   const adminRoles = ['ADMIN', 'COMPANY_ADMIN', 'HR_MANAGER', 'SUPER_ADMIN'];
+  const activeTenantRoles: string[] =
+    memberships.find(m => m.tenantId === tenantId)?.roles || [];
   const isHrOrAdmin =
     hasRole(adminRoles) ||
     memberships.some(m => m.tenantId === tenantId && m.roles?.some(r => adminRoles.includes(r)));
@@ -242,11 +263,24 @@ function App() {
 
   async function handleLogin(event: FormEvent) {
     event.preventDefault();
-    setLoading(true);
     setError('');
 
+    const trimmedEmail = email.trim();
+    if (!trimmedEmail || !password) {
+      setError('Email and password are required.');
+      return;
+    }
+
+    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+    if (!emailRegex.test(trimmedEmail)) {
+      setError('Please enter a valid email address.');
+      return;
+    }
+
+    setLoading(true);
+
     try {
-      const result = await login(email, password);
+      const result = await login(trimmedEmail, password);
       setToken(result.accessToken);
 
       if (result.activeTenantId) {
@@ -297,6 +331,55 @@ function App() {
       getMemberships().then(setMemberships).catch(() => {});
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Company selection failed');
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleInvitationAccepted(invitationTenantId?: string) {
+    setError('');
+
+    if (!invitationTenantId) {
+      setAcceptedInvitationTenantId(null);
+      setShowAcceptInvitation(false);
+      setError('The invited company could not be determined. Please reopen the invitation link.');
+      setScreen('login');
+      return;
+    }
+
+    // Remember the accepted invitation so a failed refresh can be retried
+    // without sending the already-used invitation token again.
+    setAcceptedInvitationTenantId(invitationTenantId);
+    setLoading(true);
+
+    try {
+      const { memberships: refreshedMemberships, session } =
+        await completeInvitationAcceptance(invitationTenantId);
+      setMemberships(refreshedMemberships);
+      setAcceptedInvitationTenantId(null);
+      setToken(session.accessToken);
+      setTenantId(session.activeTenantId);
+      setTenantName(session.activeTenantName || '');
+      if (session.activeTenantId) {
+        localStorage.setItem('activeTenantId', session.activeTenantId);
+      }
+      localStorage.setItem('activeTenantName', session.activeTenantName || '');
+      setScreen('dashboard');
+      await loadEmployees();
+      await loadOrganizationOptions();
+      setShowAcceptInvitation(false);
+      if (window.location.pathname === '/accept-invitation') {
+        window.history.replaceState({}, '', '/');
+      }
+    } catch (err) {
+      // Intentionally keep acceptedInvitationTenantId set for the retry action.
+      setShowAcceptInvitation(false);
+      setError(
+        err instanceof Error
+          ? err.message
+          : 'Unable to load the invited company. Please retry company access.'
+      );
+      setScreen('login');
     } finally {
       setLoading(false);
     }
@@ -635,6 +718,8 @@ function App() {
     setTenantId(null);
     setTenantName('');
     setEmployees([]);
+    setError('');
+    setAcceptedInvitationTenantId(null);
     setScreen('login');
   }
 
@@ -686,21 +771,56 @@ function App() {
         maximumAge: 0, // Never use stale cached coordinates
       };
 
-      navigator.geolocation.getCurrentPosition(
+      let bestPos: GeolocationPosition | null = null;
+      let settled = false;
+      let watchId: number | null = null;
+      let settleTimer: number | null = null;
+
+      const finish = (pos: GeolocationPosition) => {
+        if (settled) return;
+        settled = true;
+        if (watchId !== null) navigator.geolocation.clearWatch(watchId);
+        if (settleTimer !== null) window.clearTimeout(settleTimer);
+        setGpsLoading(false);
+        resolve(pos);
+      };
+
+      const fail = (err: GeolocationPositionError) => {
+        if (settled) return;
+        settled = true;
+        if (watchId !== null) navigator.geolocation.clearWatch(watchId);
+        if (settleTimer !== null) window.clearTimeout(settleTimer);
+        setGpsLoading(false);
+        if (err.code === err.PERMISSION_DENIED) {
+          reject(new Error('Location permission denied. Please enable location access in browser settings to punch attendance.'));
+        } else if (err.code === err.POSITION_UNAVAILABLE) {
+          reject(new Error('GPS location unavailable. Please check that location services or GPS are turned on.'));
+        } else if (err.code === err.TIMEOUT) {
+          reject(new Error('GPS location request timed out. Please ensure good signal coverage and try again.'));
+        } else {
+          reject(new Error(err.message || 'Unable to retrieve current GPS location.'));
+        }
+      };
+
+      watchId = navigator.geolocation.watchPosition(
         (pos) => {
-          setGpsLoading(false);
-          resolve(pos);
+          if (!bestPos || pos.coords.accuracy < bestPos.coords.accuracy) {
+            bestPos = pos;
+          }
+          if (pos.coords.accuracy <= 100) {
+            finish(pos);
+          } else if (settleTimer === null) {
+            // Wait briefly for a refined high-accuracy fix before returning the best reading
+            settleTimer = window.setTimeout(() => {
+              if (bestPos) finish(bestPos);
+            }, 4000);
+          }
         },
         (err) => {
-          setGpsLoading(false);
-          if (err.code === err.PERMISSION_DENIED) {
-            reject(new Error('Location permission denied. Please enable location access in browser settings to punch attendance.'));
-          } else if (err.code === err.POSITION_UNAVAILABLE) {
-            reject(new Error('GPS location unavailable. Please check that location services or GPS are turned on.'));
-          } else if (err.code === err.TIMEOUT) {
-            reject(new Error('GPS location request timed out. Please ensure good signal coverage and try again.'));
+          if (bestPos) {
+            finish(bestPos);
           } else {
-            reject(new Error(err.message || 'Unable to retrieve current GPS location.'));
+            fail(err);
           }
         },
         options
@@ -824,6 +944,39 @@ function App() {
       department.branchId === form.branchId
   );
 
+  if (showAcceptInvitation) {
+    return (
+      <AcceptInvitationView
+        initialToken={initialInviteToken}
+        onBackToLogin={() => {
+          setShowAcceptInvitation(false);
+          setError('');
+          if (window.location.pathname === '/accept-invitation') {
+            window.history.replaceState({}, '', '/');
+          }
+        }}
+        onAuthenticated={(session: AuthResponse) => {
+          setToken(session.accessToken);
+        }}
+        onAcceptanceComplete={(tenantId?: string) => {
+          void handleInvitationAccepted(tenantId);
+        }}
+        onSignOut={handleLogout}
+      />
+    );
+  }
+
+  if (screen === 'login' && showForgotPassword) {
+    return (
+      <ForgotResetPasswordView
+        onBackToLogin={() => {
+          setShowForgotPassword(false);
+          setError('');
+        }}
+      />
+    );
+  }
+
   if (screen === 'login') {
     return (
       <div className="auth-page">
@@ -833,6 +986,37 @@ function App() {
           <p>Sign in to manage your workforce.</p>
 
           {error && <div className="error-message">{error}</div>}
+
+          {acceptedInvitationTenantId && (
+            <div
+              style={{
+                background: '#fff7ed',
+                border: '1px solid #fed7aa',
+                borderRadius: 8,
+                padding: '10px 12px',
+                marginBottom: 14,
+                fontSize: 13,
+              }}
+            >
+              <p style={{ margin: '0 0 8px' }}>
+                Your invitation was accepted, but the new company is not available yet. Retry below;
+                you will not need to accept the invitation again.
+              </p>
+              <button
+                type="button"
+                className="primary-btn full-btn"
+                disabled={loading}
+                onClick={() => {
+                  const tenantIdToRetry = acceptedInvitationTenantId;
+                  if (tenantIdToRetry) {
+                    void handleInvitationAccepted(tenantIdToRetry);
+                  }
+                }}
+              >
+                {loading ? 'Retrying...' : 'Retry company access'}
+              </button>
+            </div>
+          )}
 
           <label>Email address</label>
           <input
@@ -854,6 +1038,28 @@ function App() {
 
           <button className="primary-btn full-btn" disabled={loading}>
             {loading ? 'Signing in...' : 'Sign in'}
+          </button>
+          <button
+            type="button"
+            className="secondary-btn full-btn"
+            style={{ marginTop: 8 }}
+            onClick={() => {
+              setError('');
+              setShowForgotPassword(true);
+            }}
+          >
+            Forgot password?
+          </button>
+          <button
+            type="button"
+            className="secondary-btn full-btn"
+            style={{ marginTop: 8 }}
+            onClick={() => {
+              setError('');
+              setShowAcceptInvitation(true);
+            }}
+          >
+            Accept Invitation
           </button>
         </form>
       </div>
@@ -935,7 +1141,9 @@ function App() {
           <button className={`nav-btn ${screen === 'roles' ? 'active' : ''}`} onClick={() => selectScreen('roles')}>🛡️ Roles &amp; RBAC</button>
           <button className={`nav-btn ${screen === 'ess' ? 'active' : ''}`} onClick={() => selectScreen('ess')}>👤 Self-Service (ESS)</button>
           <button className={`nav-btn ${screen === 'advanced-attendance' ? 'active' : ''}`} onClick={() => selectScreen('advanced-attendance')}>⏰ Advanced Attendance</button>
-          <button className={`nav-btn ${screen === 'reports' ? 'active' : ''}`} onClick={() => selectScreen('reports')}>📊 Reports &amp; Analytics</button>
+          <button className={`nav-btn ${screen === 'reports' ? 'active' : ''}`} onClick={() => selectScreen('reports')}>📊 Reports &amp; Exports</button>
+          <button className={`nav-btn ${screen === 'analytics' ? 'active' : ''}`} onClick={() => selectScreen('analytics')}>📈 HR Analytics</button>
+          <button className={`nav-btn ${screen === 'security' ? 'active' : ''}`} onClick={() => selectScreen('security')}>🔒 Security Settings</button>
           <button className={`nav-btn ${screen === 'notifications' ? 'active' : ''}`} onClick={() => selectScreen('notifications')}>🔔 Notifications</button>
           <button className={`nav-btn ${screen === 'recruitment' ? 'active' : ''}`} onClick={() => selectScreen('recruitment')}>📋 Recruitment</button>
           <button className={`nav-btn ${screen === 'performance' ? 'active' : ''}`} onClick={() => selectScreen('performance')}>🏆 Performance</button>
@@ -971,12 +1179,23 @@ function App() {
                   <button onClick={() => setCompanySettingsModalOpen(true)} className="secondary-btn">
                     ⚙️ Settings
                   </button>
-                  <button onClick={handleLogout} className="secondary-btn">Logout</button>
+                  <button type="button" onClick={() => setShowChangePassword(true)} className="secondary-btn">Change Password</button>
+          <button onClick={handleLogout} className="secondary-btn">Logout</button>
+          {showChangePassword && (
+            <ChangePasswordModal
+              onClose={() => setShowChangePassword(false)}
+              onSuccessLogout={() => {
+                setShowChangePassword(false);
+                handleLogout();
+              }}
+            />
+          )}
                 </div>
               </div>
               <DashboardOverview
                 tenantName={tenantName}
                 isHrOrAdmin={isHrOrAdmin}
+                roles={activeTenantRoles}
                 stats={stats}
                 onNavigate={selectScreen}
                 onAddEmployee={() => setShowForm(true)}
@@ -1314,6 +1533,28 @@ function App() {
             <div>
               <button className="secondary-btn" onClick={() => selectScreen('dashboard')} style={{ marginBottom: '16px' }}>← Back</button>
               <ReportsHome />
+            </div>
+          )}
+          {/* HR Analytics Dashboard */}
+          {screen === 'analytics' && (
+            <div>
+              <button className="secondary-btn" onClick={() => selectScreen('dashboard')} style={{ marginBottom: '16px' }}>← Back</button>
+              <HrAnalyticsDashboard
+                tenantName={tenantName}
+                onNavigate={(target) => selectScreen(target)}
+              />
+            </div>
+          )}
+          {/* Security Settings */}
+          {screen === 'security' && (
+            <div>
+              <button className="secondary-btn" onClick={() => selectScreen('dashboard')} style={{ marginBottom: '16px' }}>← Back</button>
+              <SecuritySettingsView
+                tenantId={tenantId}
+                tenantName={tenantName}
+                onLogout={handleLogout}
+                onSwitchCompany={() => selectScreen('companies')}
+              />
             </div>
           )}
           {/* Notifications */}

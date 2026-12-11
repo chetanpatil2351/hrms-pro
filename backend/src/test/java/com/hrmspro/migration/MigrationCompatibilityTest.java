@@ -214,7 +214,7 @@ public class MigrationCompatibilityTest {
 
         List<String> expectedRecovered = List.of(
         "27.1", "33", "34", "34.1", "36", "37", "38", "39",
-        "40", "41", "42", "43");
+        "40", "41", "42", "43", "44", "45", "46", "47", "48", "49");
         List<String> executedVersions = result.migrations.stream()
                 .map(m -> m.version)
                 .collect(Collectors.toList());

@@ -856,6 +856,12 @@ public PayrollPreviewDto previewPayrollRun(UUID periodId) {
     // PAYROLL ADJUSTMENTS
 
 
+    @Transactional(readOnly = true)
+    public Page<PayrollAdjustmentDto> getAdjustments(UUID tenantId, Pageable pageable) {
+        return adjustmentRepository.findByTenantId(tenantId, pageable)
+                .map(this::toAdjustmentDto);
+    }
+
     @Transactional
     public PayrollAdjustmentDto addAdjustment(
             PayrollAdjustmentDto dto, UUID currentUserId) {

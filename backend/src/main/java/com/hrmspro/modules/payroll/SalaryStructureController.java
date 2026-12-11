@@ -26,7 +26,7 @@ public class SalaryStructureController {
     // --- Salary Components ---
 
     @PostMapping("/components")
-    @PreAuthorize("hasAuthority('ADMIN') or hasAuthority('HR_MANAGER')")
+    @PreAuthorize("hasAnyRole('COMPANY_ADMIN', 'SUPER_ADMIN', 'HR_MANAGER', 'PAYROLL_MANAGER')")
     public ResponseEntity<ApiResponse<SalaryComponentDto>> createComponent(
             @Valid @RequestBody SalaryComponentDto dto) {
         SalaryComponentDto created = salaryStructureService.createComponent(dto);
@@ -35,7 +35,7 @@ public class SalaryStructureController {
     }
 
     @GetMapping("/components")
-    @PreAuthorize("hasAuthority('ADMIN') or hasAuthority('HR_MANAGER')")
+    @PreAuthorize("hasAnyRole('COMPANY_ADMIN', 'SUPER_ADMIN', 'HR_MANAGER', 'PAYROLL_MANAGER')")
     public ResponseEntity<ApiResponse<List<SalaryComponentDto>>> getActiveComponents() {
         return ResponseEntity.ok(ApiResponse.success(salaryStructureService.getActiveComponents()));
     }
@@ -43,7 +43,7 @@ public class SalaryStructureController {
     // --- Salary Structures ---
 
     @PostMapping("/structures")
-    @PreAuthorize("hasAuthority('ADMIN') or hasAuthority('HR_MANAGER')")
+    @PreAuthorize("hasAnyRole('COMPANY_ADMIN', 'SUPER_ADMIN', 'HR_MANAGER', 'PAYROLL_MANAGER')")
     public ResponseEntity<ApiResponse<SalaryStructureDto>> createStructure(
             @Valid @RequestBody SalaryStructureDto dto) {
         SalaryStructureDto created = salaryStructureService.createStructure(dto);
@@ -52,13 +52,13 @@ public class SalaryStructureController {
     }
 
     @GetMapping("/structures/{id}")
-    @PreAuthorize("hasAuthority('ADMIN') or hasAuthority('HR_MANAGER')")
+    @PreAuthorize("hasAnyRole('COMPANY_ADMIN', 'SUPER_ADMIN', 'HR_MANAGER', 'PAYROLL_MANAGER')")
     public ResponseEntity<ApiResponse<SalaryStructureDto>> getStructureById(@PathVariable UUID id) {
         return ResponseEntity.ok(ApiResponse.success(salaryStructureService.getStructureById(id)));
     }
 
     @GetMapping("/structures")
-    @PreAuthorize("hasAuthority('ADMIN') or hasAuthority('HR_MANAGER')")
+    @PreAuthorize("hasAnyRole('COMPANY_ADMIN', 'SUPER_ADMIN', 'HR_MANAGER', 'PAYROLL_MANAGER')")
     public ResponseEntity<ApiResponse<Page<SalaryStructureDto>>> getStructures(Pageable pageable) {
         return ResponseEntity.ok(ApiResponse.success(salaryStructureService.getStructures(pageable)));
     }
@@ -66,7 +66,7 @@ public class SalaryStructureController {
     // --- Employee Salary Assignment & Revisions ---
 
     @PostMapping("/assignments")
-    @PreAuthorize("hasAuthority('ADMIN') or hasAuthority('HR_MANAGER')")
+    @PreAuthorize("hasAnyRole('COMPANY_ADMIN', 'SUPER_ADMIN', 'HR_MANAGER', 'PAYROLL_MANAGER')")
     public ResponseEntity<ApiResponse<EmployeeSalaryStructureDto>> assignStructure(
             @Valid @RequestBody EmployeeSalaryStructureDto dto,
             @AuthenticationPrincipal UserPrincipal principal) {
@@ -76,14 +76,14 @@ public class SalaryStructureController {
     }
 
     @GetMapping("/assignments/employee/{employeeId}")
-    @PreAuthorize("hasAuthority('ADMIN') or hasAuthority('HR_MANAGER')")
+    @PreAuthorize("hasAnyRole('COMPANY_ADMIN', 'SUPER_ADMIN', 'HR_MANAGER', 'PAYROLL_MANAGER')")
     public ResponseEntity<ApiResponse<List<EmployeeSalaryStructureDto>>> getEmployeeAssignments(
             @PathVariable UUID employeeId) {
         return ResponseEntity.ok(ApiResponse.success(salaryStructureService.getEmployeeSalaryHistory(employeeId)));
     }
 
     @GetMapping("/revisions/employee/{employeeId}")
-    @PreAuthorize("hasAuthority('ADMIN') or hasAuthority('HR_MANAGER')")
+    @PreAuthorize("hasAnyRole('COMPANY_ADMIN', 'SUPER_ADMIN', 'HR_MANAGER', 'PAYROLL_MANAGER')")
     public ResponseEntity<ApiResponse<List<SalaryRevisionDto>>> getEmployeeRevisions(
             @PathVariable UUID employeeId) {
         return ResponseEntity.ok(ApiResponse.success(salaryStructureService.getEmployeeRevisionHistory(employeeId)));

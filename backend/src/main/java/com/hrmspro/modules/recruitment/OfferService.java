@@ -2,6 +2,10 @@ package com.hrmspro.modules.recruitment;
 
 import com.hrmspro.common.exception.ResourceNotFoundException;
 import com.hrmspro.config.security.UserPrincipal;
+import com.hrmspro.modules.employee.EmployeeRepository;
+import com.hrmspro.modules.employee.EmployeeService;
+import com.hrmspro.modules.employee.dto.CreateEmployeeRequest;
+import com.hrmspro.modules.employee.dto.EmployeeResponseDto;
 import com.hrmspro.modules.notifications.NotificationPriority;
 import com.hrmspro.modules.notifications.NotificationType;
 import com.hrmspro.modules.recruitment.dto.OfferCreateRequest;
@@ -13,6 +17,7 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 
@@ -23,6 +28,8 @@ public class OfferService {
     private final OfferRepository offerRepository;
     private final ApplicationRepository applicationRepository;
     private final RecruitmentSupport support;
+    private final EmployeeService employeeService;
+    private final EmployeeRepository employeeRepository;
 
     @Transactional
     public OfferResponse create(OfferCreateRequest request, UserPrincipal principal) {
@@ -158,6 +165,56 @@ public class OfferService {
     }
 
     @Transactional
+    public OfferResponse onboardAcceptedOffer(UUID id, String requestedEmployeeCode, UserPrincipal principal) {
+        UUID tenantId = support.requireTenantId(principal);
+        Offer offer = findOwned(id, tenantId);
+
+        if (offer.getStatus() != OfferStatus.ACCEPTED) {
+            throw new IllegalStateException("Only accepted offers can be onboarded");
+        }
+
+        // Idempotent: if already onboarded, return existing linked result
+        if (offer.getOnboardedEmployeeId() != null) {
+            return toDto(offer);
+        }
+
+        Application application = offer.getApplication();
+        Candidate candidate = application.getCandidate();
+        JobRequisition requisition = application.getPosting() != null ? application.getPosting().getRequisition() : null;
+
+        String empCode = (requestedEmployeeCode != null && !requestedEmployeeCode.isBlank())
+                ? requestedEmployeeCode.trim().toUpperCase()
+                : "EMP-" + offer.getId().toString().substring(0, 8).toUpperCase();
+
+        if (employeeRepository.existsByTenantIdAndEmployeeCode(tenantId, empCode)) {
+            throw new IllegalArgumentException("Employee code '" + empCode + "' already exists in this tenant");
+        }
+
+        CreateEmployeeRequest empReq = CreateEmployeeRequest.builder()
+                .employeeCode(empCode)
+                .firstName(candidate.getFirstName())
+                .lastName(candidate.getLastName())
+                .personalEmail(candidate.getEmail())
+                .phone(candidate.getPhone())
+                .designation(requisition != null ? requisition.getTitle() : "New Hire")
+                .joiningDate(offer.getStartDate())
+                .build();
+
+        EmployeeResponseDto createdEmployee = employeeService.createEmployee(tenantId, principal.getUserId(), empReq);
+
+        offer.setOnboardedEmployeeId(createdEmployee.getId());
+        offer.setOnboardedAt(Instant.now());
+        application.setStage(RecruitmentStage.JOINED);
+        applicationRepository.save(application);
+
+        Offer saved = offerRepository.save(offer);
+        support.audit(tenantId, principal, "OFFER", saved.getId(), "ONBOARDED",
+                "employeeId=" + createdEmployee.getId() + ",employeeCode=" + empCode);
+
+        return toDto(saved);
+    }
+
+    @Transactional
     public void delete(UUID id, UserPrincipal principal) {
         UUID tenantId = support.requireTenantId(principal);
         Offer offer = findOwned(id, tenantId);
@@ -193,6 +250,8 @@ public class OfferService {
                 .salary(o.getSalary())
                 .startDate(o.getStartDate())
                 .status(o.getStatus())
+                .onboardedEmployeeId(o.getOnboardedEmployeeId())
+                .onboardedAt(o.getOnboardedAt())
                 .createdAt(o.getCreatedAt())
                 .updatedAt(o.getUpdatedAt())
                 .build();

@@ -16,6 +16,15 @@
     <java.version>21</java.version>
     <jjwt.version>0.12.6</jjwt.version>
     <springdoc.version>2.6.0</springdoc.version>
+    <!--
+      Flyway 11.13.3 is the first Flyway release that supports PostgreSQL 18
+      (10.22.0 and 11.13.0-11.13.2 stop at PostgreSQL 17). Spring Boot 3.3.4
+      manages Flyway 10.10.0, which warns on PostgreSQL 18.6. The Flyway API
+      consumed by Spring Boot 3.3.4's auto-configuration is present in 11.13.3,
+      and the combination was validated against the Gate R1 PostgreSQL 18.6
+      clone. Re-run the compatibility checks before changing this override.
+    -->
+    <flyway.version>11.13.3</flyway.version>
   </properties>
   <dependencies>
     <!-- Spring Boot Starters -->
@@ -25,7 +34,16 @@
     </dependency>
     <dependency>
       <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-mail</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
       <artifactId>spring-boot-starter-security</artifactId>
+    </dependency>
+    <!-- Health probes only. Endpoint exposure is restricted in application.yml. -->
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-actuator</artifactId>
     </dependency>
     <dependency>
       <groupId>org.springframework.boot</groupId>
@@ -127,6 +145,12 @@
       <version>1.19.8</version>
       <scope>test</scope>
     </dependency>
+    <!-- razorpay -->
+    <dependency>
+        <groupId>com.razorpay</groupId>
+        <artifactId>razorpay-java</artifactId>
+        <version>1.4.10</version>
+    </dependency>
     <dependency>
       <groupId>org.testcontainers</groupId>
       <artifactId>junit-jupiter</artifactId>
@@ -188,4 +212,52 @@
       </plugin>
     </plugins>
   </build>
+  <profiles>
+    <!--
+      Builds the approved core-only release artifact. Recruitment Java sources
+      and the five deferred Recruitment migrations are excluded from the JAR.
+      The historical Recruitment schema migrations V25, V26, V27 and V27.1 stay
+      in the artifact because they are required historical prerequisites.
+
+      The default development build is unchanged. Run the full test suite with
+      the default profile; this profile intentionally skips test compilation so
+      the release artifact never depends on Recruitment classes.
+    -->
+    <profile>
+      <id>core-release</id>
+      <properties>
+        <maven.test.skip>true</maven.test.skip>
+      </properties>
+      <build>
+        <finalName>hrms-backend-core-${project.version}</finalName>
+        <resources>
+          <resource>
+            <directory>src/main/resources</directory>
+            <excludes>
+              <exclude>db/migration/V33__recruitment_audit_tenant_fk_hardening.sql</exclude>
+              <exclude>db/migration/V34__recruitment_rls_rbac_hardening.sql</exclude>
+              <exclude>db/migration/V34.1__drop_legacy_job_requisition_fk.sql</exclude>
+              <exclude>db/migration/V37__add_recruitment_stage_and_history.sql</exclude>
+              <exclude>db/migration/V41__rls_recruitment_and_performance.sql</exclude>
+            </excludes>
+          </resource>
+        </resources>
+        <plugins>
+          <plugin>
+            <groupId>org.apache.maven.plugins</groupId>
+            <artifactId>maven-compiler-plugin</artifactId>
+            <configuration>
+              <excludes>
+                <exclude>com/hrmspro/modules/recruitment/**</exclude>
+              </excludes>
+              <testExcludes>
+                <testExclude>com/hrmspro/modules/recruitment/**</testExclude>
+                <testExclude>com/hrmspro/RecruitmentAndPerformanceRlsIT.java</testExclude>
+              </testExcludes>
+            </configuration>
+          </plugin>
+        </plugins>
+      </build>
+    </profile>
+  </profiles>
 </project>

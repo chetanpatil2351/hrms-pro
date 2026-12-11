@@ -7,6 +7,7 @@ import com.hrmspro.modules.employee.EmployeeRepository;
 import com.hrmspro.modules.tenant.Branch;
 import com.hrmspro.modules.tenant.BranchRepository;
 import com.hrmspro.modules.tenant.Tenant;
+import com.hrmspro.modules.tenant.TenantMembershipRepository;
 import com.hrmspro.modules.tenant.TenantRepository;
 import com.hrmspro.modules.user.AppUser;
 import com.hrmspro.modules.user.AppUserRepository;
@@ -35,6 +36,7 @@ public class AttendanceService {
     private final EmployeeRepository employeeRepository;
     private final BranchRepository branchRepository;
     private final TenantRepository tenantRepository;
+    private final TenantMembershipRepository tenantMembershipRepository;
     private final AppUserRepository userRepository;
     private final com.hrmspro.modules.shift.ShiftAssignmentService shiftAssignmentService;
     private final com.hrmspro.modules.shift.ShiftService shiftService;
@@ -404,6 +406,23 @@ public class AttendanceService {
                 .collect(Collectors.toList());
     }
 
+    /**
+     * Employee-scoped attendance export query.
+     *
+     * <p>The employee is resolved from the authenticated tenant user, never from a
+     * client-supplied identifier, so an employee can only export their own records.</p>
+     */
+    @Transactional(readOnly = true)
+    public List<AttendanceResponseDto> getMyAttendanceRecords(
+            UUID tenantId, UUID userId, LocalDate startDate, LocalDate endDate) {
+        Employee employee = getEmployeeForUser(tenantId, userId);
+        return recordRepository.findAttendanceWithFilters(
+                        tenantId, null, employee.getId(), startDate, endDate, Pageable.unpaged())
+                .getContent().stream()
+                .map(this::mapToResponseDto)
+                .collect(Collectors.toList());
+    }
+
     // --- Correction Requests ---
 
     @Transactional
@@ -710,8 +729,11 @@ public class AttendanceService {
     }
 
     private Employee getEmployeeForUser(UUID tenantId, UUID userId) {
+        if (!tenantMembershipRepository.existsByUserIdAndTenantId(userId, tenantId)) {
+            throw new AccessDeniedException("User does not belong to the active company");
+        }
         return employeeRepository.findByTenantIdAndUserId(tenantId, userId)
-                .orElseThrow(() -> new AccessDeniedException("No employee profile found for the active user session in this company"));
+                .orElseThrow(() -> new ResourceNotFoundException("No employee profile linked to current user in this company"));
     }
 
     private ZoneId getTenantZoneId(UUID tenantId) {

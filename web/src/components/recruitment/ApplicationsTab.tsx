@@ -71,6 +71,7 @@ export default function ApplicationsTab({
   const [showModal, setShowModal] = useState(false);
   const [selectedCandidateId, setSelectedCandidateId] = useState('');
   const [selectedPostingId, setSelectedPostingId] = useState('');
+  const [viewMode, setViewMode] = useState<'table' | 'kanban'>('table');
   const [selectedDetail, setSelectedDetail] = useState<ApplicationDto | null>(null);
 
   const loadData = useCallback(async (targetPage = 0) => {
@@ -208,6 +209,22 @@ export default function ApplicationsTab({
   return (
     <div style={{ display: 'grid', gap: '16px' }}>
       <div className="table-header">
+        <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+          <button
+            type="button"
+            className={viewMode === 'table' ? 'btn-primary' : 'btn-secondary'}
+            onClick={() => setViewMode('table')}
+          >
+            Table View
+          </button>
+          <button
+            type="button"
+            className={viewMode === 'kanban' ? 'btn-primary' : 'btn-secondary'}
+            onClick={() => setViewMode('kanban')}
+          >
+            Kanban Board
+          </button>
+        </div>
         <div>
           <h3>Applications Pipeline ({totalElements})</h3>
           <p>Submit candidates to open postings, manage pipeline stages, and trigger interviews or offers.</p>
@@ -249,6 +266,74 @@ export default function ApplicationsTab({
         <div className="empty-state">
           <h3>No Applications Found</h3>
           <p>Submit a candidate to an open job posting to start tracking their hiring pipeline.</p>
+        </div>
+      ) : viewMode === 'kanban' ? (
+        <div
+          style={{
+            display: 'grid',
+            gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
+            gap: '12px',
+            alignItems: 'start',
+          }}
+        >
+          {(['SUBMITTED', 'REVIEWED', 'INTERVIEW_SCHEDULED', 'OFFERED', 'ACCEPTED', 'REJECTED'] as ApplicationStatus[]).map(
+            stage => {
+              const stageItems = items.filter(a => a.status === stage);
+              return (
+                <div
+                  key={stage}
+                  className="rounded-xl border border-slate-200 bg-slate-50 p-3 dark:border-slate-700 dark:bg-slate-800/60"
+                >
+                  <div className="mb-3 flex items-center justify-between">
+                    <span className={getStatusBadgeClass(stage)}>{stage.replace(/_/g, ' ')}</span>
+                    <span className="text-xs font-semibold text-slate-500">{stageItems.length}</span>
+                  </div>
+                  <div style={{ display: 'grid', gap: '8px' }}>
+                    {stageItems.length === 0 ? (
+                      <div className="rounded-lg border border-dashed border-slate-200 p-3 text-center text-xs text-slate-400">
+                        No candidates
+                      </div>
+                    ) : (
+                      stageItems.map(app => (
+                        <div
+                          key={app.id}
+                          className="rounded-lg border border-slate-200 bg-white p-3 shadow-xs dark:border-slate-700 dark:bg-slate-800"
+                        >
+                          <div className="font-semibold text-slate-900 dark:text-slate-100">
+                            {app.candidateName}
+                          </div>
+                          <div className="mt-0.5 text-xs text-slate-500">{app.postingId}</div>
+                          <div className="mt-2 flex flex-wrap gap-1">
+                            <button
+                              type="button"
+                              className="btn-secondary"
+                              style={{ padding: '2px 8px', fontSize: '11px' }}
+                              onClick={() => setSelectedDetail(app)}
+                            >
+                              Details
+                            </button>
+                            {canUpdate &&
+                              NEXT_STATUS_TRANSITIONS[app.status].slice(0, 2).map(next => (
+                                <button
+                                  key={next}
+                                  type="button"
+                                  className="btn-primary"
+                                  style={{ padding: '2px 8px', fontSize: '11px' }}
+                                  disabled={actionLoading}
+                                  onClick={() => handleStatusChange(app, next)}
+                                >
+                                  → {next.replace(/_/g, ' ')}
+                                </button>
+                              ))}
+                          </div>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                </div>
+              );
+            },
+          )}
         </div>
       ) : (
         <div className="table-responsive">

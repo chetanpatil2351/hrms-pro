@@ -229,7 +229,19 @@ export default function AttendanceView({
       </div>
 
       {(attendanceError || localError) && (
-        <div className="error-message">{attendanceError || localError}</div>
+        <div className="error-message" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
+          <span>{attendanceError || localError}</span>
+          {attendanceError && (
+            <button
+              type="button"
+              className="secondary-btn"
+              onClick={todayAttendance?.status === 'IN_PROGRESS' ? onCheckOut : onCheckIn}
+              disabled={punchLoading || gpsLoading}
+            >
+              {gpsLoading ? 'Retrying GPS...' : '🔄 Retry GPS'}
+            </button>
+          )}
+        </div>
       )}
       {(attendanceSuccess || localSuccess) && (
         <div className="success-message">{attendanceSuccess || localSuccess}</div>

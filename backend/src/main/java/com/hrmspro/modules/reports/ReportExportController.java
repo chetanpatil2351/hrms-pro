@@ -19,6 +19,7 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 
@@ -26,6 +27,7 @@ import java.io.IOException;
 import java.time.LocalDate;
 import java.util.Collections;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 
 @RestController
@@ -54,14 +56,14 @@ public class ReportExportController {
     }
 
     @GetMapping(value = "/attendance", produces = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
-    @PreAuthorize("hasAnyRole('EMPLOYEE','COMPANY_ADMIN','HR_MANAGER','ADMIN')")
+    @PreAuthorize("hasAnyRole('EMPLOYEE','COMPANY_ADMIN','HR_MANAGER','ADMIN','SUPER_ADMIN')")
     public void exportAttendanceXlsx(@AuthenticationPrincipal UserPrincipal principal,
                                     @RequestParam(required = false) String startDate,
                                     @RequestParam(required = false) String endDate,
                                     HttpServletResponse response) throws IOException {
         LocalDate start = (startDate != null && !startDate.isBlank()) ? LocalDate.parse(startDate) : null;
         LocalDate end = (endDate != null && !endDate.isBlank()) ? LocalDate.parse(endDate) : null;
-        List<AttendanceResponseDto> data = attendanceService.getAttendanceRecords(principal.getTenantId(), start, end);
+        List<AttendanceResponseDto> data = getAttendanceExportData(principal, start, end);
         String filename = "attendance-report-" + System.currentTimeMillis() + ".xlsx";
         response.setHeader(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"" + filename + "\"");
         xlsxExportService.writeAttendanceWorkbook(data, response.getOutputStream());
@@ -119,14 +121,14 @@ public class ReportExportController {
     }
 
     @GetMapping(value = "/attendance/pdf", produces = MediaType.APPLICATION_PDF_VALUE)
-    @PreAuthorize("hasAnyRole('EMPLOYEE','COMPANY_ADMIN','HR_MANAGER','ADMIN')")
+    @PreAuthorize("hasAnyRole('EMPLOYEE','COMPANY_ADMIN','HR_MANAGER','ADMIN','SUPER_ADMIN')")
     public void exportAttendancePdf(@AuthenticationPrincipal UserPrincipal principal,
                                     @RequestParam(required = false) String startDate,
                                     @RequestParam(required = false) String endDate,
                                     HttpServletResponse response) throws IOException {
         LocalDate start = (startDate != null && !startDate.isBlank()) ? LocalDate.parse(startDate) : null;
         LocalDate end = (endDate != null && !endDate.isBlank()) ? LocalDate.parse(endDate) : null;
-        List<AttendanceResponseDto> data = attendanceService.getAttendanceRecords(principal.getTenantId(), start, end);
+        List<AttendanceResponseDto> data = getAttendanceExportData(principal, start, end);
         String filename = "attendance-report-" + System.currentTimeMillis() + ".pdf";
         response.setHeader(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"" + filename + "\"");
         pdfExportService.writeAttendancePdf(data, response.getOutputStream());
@@ -169,5 +171,27 @@ public class ReportExportController {
         String filename = "expenses-report-" + System.currentTimeMillis() + ".pdf";
         response.setHeader(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"" + filename + "\"");
         pdfExportService.writeExpensePdf(data, response.getOutputStream());
+    }
+
+    /**
+     * Tenant-wide attendance data is only available to reporting roles. Any other
+     * authenticated user (currently EMPLOYEE) is restricted to their own records,
+     * resolved from the trusted JWT principal rather than a request parameter.
+     */
+    private List<AttendanceResponseDto> getAttendanceExportData(
+            UserPrincipal principal, LocalDate start, LocalDate end) {
+        if (canExportTenantAttendance(principal)) {
+            return attendanceService.getAttendanceRecords(principal.getTenantId(), start, end);
+        }
+        return attendanceService.getMyAttendanceRecords(
+                principal.getTenantId(), principal.getUserId(), start, end);
+    }
+
+    private boolean canExportTenantAttendance(UserPrincipal principal) {
+        Set<String> tenantWideRoles = Set.of(
+                "ROLE_COMPANY_ADMIN", "ROLE_HR_MANAGER", "ROLE_ADMIN", "ROLE_SUPER_ADMIN");
+        return principal.getAuthorities().stream()
+                .map(GrantedAuthority::getAuthority)
+                .anyMatch(tenantWideRoles::contains);
     }
 }

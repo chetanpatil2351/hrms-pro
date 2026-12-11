@@ -60,10 +60,10 @@ public class NotificationService {
     @Transactional(readOnly = true)
     public UnreadCountDto getUnreadCount(UserPrincipal principal) {
         UUID tenantId = requireTenantId();
-        Employee employee = getEmployeeForUser(tenantId, principal.getUserId());
-
-        long count = notificationRepository.countUnreadByTenantIdAndRecipientId(tenantId, employee.getId());
-        return new UnreadCountDto(count);
+        return employeeRepository.findByTenantIdAndUserId(tenantId, principal.getUserId())
+                .map(employee -> new UnreadCountDto(
+                        notificationRepository.countUnreadByTenantIdAndRecipientId(tenantId, employee.getId())))
+                .orElseGet(() -> new UnreadCountDto(0L));
     }
 
     /**
@@ -93,15 +93,17 @@ public class NotificationService {
     @Transactional
     public int markAllAsRead(UserPrincipal principal) {
         UUID tenantId = requireTenantId();
-        Employee employee = getEmployeeForUser(tenantId, principal.getUserId());
-
-        int updatedCount = notificationRepository.markAllAsReadForRecipient(
-                tenantId,
-                employee.getId(),
-                Instant.now()
-        );
-        log.info("Marked {} notifications as read for employeeId={} in tenantId={}", updatedCount, employee.getId(), tenantId);
-        return updatedCount;
+        return employeeRepository.findByTenantIdAndUserId(tenantId, principal.getUserId())
+                .map(employee -> {
+                    int updatedCount = notificationRepository.markAllAsReadForRecipient(
+                            tenantId,
+                            employee.getId(),
+                            Instant.now()
+                    );
+                    log.info("Marked {} notifications as read for employeeId={} in tenantId={}", updatedCount, employee.getId(), tenantId);
+                    return updatedCount;
+                })
+                .orElse(0);
     }
 
     /**

@@ -4,6 +4,8 @@ import com.hrmspro.common.context.TenantContext;
 import com.hrmspro.common.context.RlsContextService;
 import com.hrmspro.common.exception.ResourceNotFoundException;
 import com.hrmspro.config.security.JwtService;
+import com.hrmspro.modules.auth.service.SmtpEmailService;
+import com.hrmspro.modules.employee.EmployeeRepository;
 import com.hrmspro.modules.rbac.Role;
 import com.hrmspro.modules.rbac.RoleRepository;
 import com.hrmspro.modules.tenant.dto.*;
@@ -14,6 +16,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -35,12 +38,46 @@ public class TenantService {
     private final BranchRepository branchRepository;
     private final DepartmentRepository departmentRepository;
     private final TenantInvitationRepository invitationRepository;
+    private final EmployeeRepository employeeRepository;
     private final AppUserRepository userRepository;
     private final RoleRepository roleRepository;
     private final SubscriptionService subscriptionService;
     private final RlsContextService rlsContextService;
+    private final SmtpEmailService smtpEmailService;
+    private final PasswordEncoder passwordEncoder;
 
     private final SecureRandom secureRandom = new SecureRandom();
+
+    private static final int ROLE_RANK_EMPLOYEE = 10;
+    private static final int ROLE_RANK_MANAGER = 30;
+    private static final int ROLE_RANK_ACCOUNTANT = 40;
+    private static final int ROLE_RANK_ATTENDANCE_MANAGER = 50;
+    private static final int ROLE_RANK_PAYROLL_MANAGER = 60;
+    private static final int ROLE_RANK_BRANCH_MANAGER = 70;
+    private static final int ROLE_RANK_HR_MANAGER = 80;
+    private static final int ROLE_RANK_COMPANY_ADMIN = 90;
+    private static final int ROLE_RANK_SUPER_ADMIN = 100;
+
+    /**
+     * Canonical role hierarchy used to stop lower-privileged administrators from
+     * granting roles at or above their own level. Custom tenant roles have no fixed
+     * rank and are handled separately by comparing permissions.
+     */
+    private static final Map<String, Integer> ROLE_RANKS = Map.ofEntries(
+            Map.entry("SUPER_ADMIN", ROLE_RANK_SUPER_ADMIN),
+            Map.entry("COMPANY_ADMIN", ROLE_RANK_COMPANY_ADMIN),
+            Map.entry("ADMIN", ROLE_RANK_COMPANY_ADMIN),
+            Map.entry("OWNER", ROLE_RANK_COMPANY_ADMIN),
+            Map.entry("HR_MANAGER", ROLE_RANK_HR_MANAGER),
+            Map.entry("HR", ROLE_RANK_HR_MANAGER),
+            Map.entry("BRANCH_MANAGER", ROLE_RANK_BRANCH_MANAGER),
+            Map.entry("PAYROLL_MANAGER", ROLE_RANK_PAYROLL_MANAGER),
+            Map.entry("ATTENDANCE_MANAGER", ROLE_RANK_ATTENDANCE_MANAGER),
+            Map.entry("ACCOUNTANT", ROLE_RANK_ACCOUNTANT),
+            Map.entry("FINANCE", ROLE_RANK_ACCOUNTANT),
+            Map.entry("MANAGER", ROLE_RANK_MANAGER),
+            Map.entry("EMPLOYEE", ROLE_RANK_EMPLOYEE)
+    );
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public TenantResponseDto createTenant(UUID creatorUserId, CreateTenantRequest request) {
@@ -336,11 +373,12 @@ public class TenantService {
 
     @Transactional
     public InvitationResponseDto inviteMember(UUID tenantId, UUID inviterUserId, InviteMemberRequest request) {
-        Tenant tenant = tenantRepository.findById(tenantId)
-                .orElseThrow(() -> new ResourceNotFoundException("Tenant not found"));
+        Tenant tenant = lockTenant(tenantId);
         if (!Boolean.TRUE.equals(tenant.getIsActive())) {
             throw new AccessDeniedException("Cannot invite members to an inactive company");
         }
+
+        TenantMembership inviterMembership = getActiveActorMembership(tenantId, inviterUserId);
 
         // Capacity enforcement
         long activeCount = membershipRepository.countByTenantIdAndStatus(tenantId, "ACTIVE");
@@ -375,6 +413,10 @@ public class TenantService {
             throw new AccessDeniedException("Cannot invite users with SUPER_ADMIN role");
         }
 
+        // Server-side privilege check: HR_MANAGER must never grant COMPANY_ADMIN,
+        // another HR_MANAGER, or any custom role that exceeds its own permissions.
+        assertActorCanAssignRole(inviterMembership, role);
+
         Branch branch = null;
         if (request.getBranchId() != null) {
             branch = branchRepository.findById(request.getBranchId())
@@ -389,6 +431,16 @@ public class TenantService {
                     .orElseThrow(() -> new IllegalArgumentException("Department does not belong to this company"));
         }
 
+        String normalizedEmployeeCode = null;
+        if (request.getEmployeeCode() != null && !request.getEmployeeCode().isBlank()) {
+            normalizedEmployeeCode = request.getEmployeeCode().trim().toUpperCase();
+            if (employeeRepository.existsByTenantIdAndEmployeeCode(tenantId, normalizedEmployeeCode)
+                    || membershipRepository.existsByTenantIdAndEmployeeCode(tenantId, normalizedEmployeeCode)
+                    || invitationRepository.existsByTenantIdAndEmployeeCodeAndStatus(tenantId, normalizedEmployeeCode, "PENDING")) {
+                throw new IllegalArgumentException("Employee code '" + normalizedEmployeeCode + "' is already assigned or pending in this company");
+            }
+        }
+
         String rawToken = generateSecureToken();
         String tokenHash = JwtService.hashToken(rawToken);
 
@@ -400,15 +452,60 @@ public class TenantService {
                 .tokenHash(tokenHash)
                 .invitedBy(inviter)
                 .designation(request.getDesignation())
-                .employeeCode(request.getEmployeeCode())
+                .employeeCode(normalizedEmployeeCode)
                 .status("PENDING")
                 .expiresAt(Instant.now().plusSeconds(604800)) // 7 days
                 .build();
         invitation.setTenantId(tenantId);
         invitation = invitationRepository.save(invitation);
 
+        String inviterName = (inviter.getFirstName() + " " + inviter.getLastName()).trim();
+        smtpEmailService.sendEmployeeInvitationEmail(
+                normalizedEmail,
+                tenant.getName(),
+                inviterName,
+                role.getName(),
+                rawToken
+        );
+
         InvitationResponseDto dto = mapToInvitationDto(invitation);
         dto.setRawToken(rawToken); // returned only in creation response
+        return dto;
+    }
+
+    @Transactional(noRollbackFor = IllegalStateException.class)
+    public InvitationResponseDto previewInvitation(String rawToken) {
+        if (rawToken == null || rawToken.isBlank()) {
+            throw new IllegalArgumentException("Invitation token is required");
+        }
+        String tokenHash = JwtService.hashToken(rawToken.trim());
+        rlsContextService.setInvitationTokenHash(tokenHash);
+
+        TenantInvitation invitation = invitationRepository.findByTokenHash(tokenHash)
+                .orElseThrow(() -> new IllegalArgumentException("Invalid invitation token"));
+
+        rlsContextService.setTenantId(invitation.getTenantId());
+
+        if ("ACCEPTED".equalsIgnoreCase(invitation.getStatus())) {
+            throw new IllegalStateException("This invitation has already been used.");
+        }
+        if ("REVOKED".equalsIgnoreCase(invitation.getStatus())) {
+            throw new IllegalStateException("This invitation has been revoked.");
+        }
+        if ("EXPIRED".equalsIgnoreCase(invitation.getStatus()) || invitation.getExpiresAt().isBefore(Instant.now())) {
+            if ("PENDING".equalsIgnoreCase(invitation.getStatus())) {
+                invitation.setStatus("EXPIRED");
+                invitationRepository.save(invitation);
+            }
+            throw new IllegalStateException("This invitation has expired.");
+        }
+        if (!"PENDING".equalsIgnoreCase(invitation.getStatus())) {
+            throw new IllegalStateException("Invitation is no longer valid (Status: " + invitation.getStatus() + ")");
+        }
+
+        InvitationResponseDto dto = mapToInvitationDto(invitation);
+        tenantRepository.findById(invitation.getTenantId())
+                .ifPresent(tenant -> dto.setCompanyName(tenant.getName()));
         return dto;
     }
 
@@ -435,16 +532,45 @@ public class TenantService {
 
         // Invitation acceptance is allowed to bootstrap a membership, but all subsequent
         // tenant-owned reads and writes are bound to the invitation's tenant.
-        AppUser user = userRepository.findById(currentUserId)
-                .orElseThrow(() -> new ResourceNotFoundException("User not found"));
+        AppUser user;
+        if (currentUserId != null) {
+            user = userRepository.findById(currentUserId)
+                    .orElseThrow(() -> new ResourceNotFoundException("User not found"));
 
-        if (!user.getEmail().equalsIgnoreCase(invitation.getEmail())) {
-            throw new AccessDeniedException("Invitation was issued to " + invitation.getEmail() +
-                    ", but current authenticated account is " + user.getEmail());
+            if (!user.getEmail().equalsIgnoreCase(invitation.getEmail())) {
+                throw new AccessDeniedException("Invitation was issued to " + invitation.getEmail() +
+                        ", but current authenticated account is " + user.getEmail());
+            }
+        } else {
+            // An invitation token proves access to the invited mailbox, not ownership of an
+            // existing account. Existing accounts must accept through the authenticated path
+            // above so that an invitation can never reset a password, re-activate an account,
+            // or change its security settings.
+            if (userRepository.findByEmail(invitation.getEmail()).isPresent()) {
+                throw new AccessDeniedException(
+                        "An account already exists for this invitation. Sign in to that account to accept the invitation.");
+            }
+
+            String rawPassword = request.getPassword();
+            if (rawPassword == null || rawPassword.isBlank() || rawPassword.length() < 8) {
+                throw new IllegalArgumentException("Password must be at least 8 characters long");
+            }
+
+            String emailPrefix = invitation.getEmail().contains("@")
+                    ? invitation.getEmail().substring(0, invitation.getEmail().indexOf('@'))
+                    : invitation.getEmail();
+            user = AppUser.builder()
+                    .email(invitation.getEmail())
+                    .passwordHash(passwordEncoder.encode(rawPassword))
+                    .firstName(emailPrefix)
+                    .lastName("User")
+                    .isActive(true)
+                    .isEmailVerified(true)
+                    .build();
+            user = userRepository.save(user);
         }
 
-        Tenant tenant = tenantRepository.findById(invitation.getTenantId())
-                .orElseThrow(() -> new ResourceNotFoundException("Company not found"));
+        Tenant tenant = lockTenant(invitation.getTenantId());
         if (!Boolean.TRUE.equals(tenant.getIsActive())) {
             throw new AccessDeniedException("Cannot accept an invitation for an inactive company");
         }
@@ -454,6 +580,19 @@ public class TenantService {
             throw new AccessDeniedException("Invitation contains a role that cannot be assigned to this company");
         }
 
+        // Re-validate elevated invitations at acceptance time so a pending invitation
+        // cannot bypass a later demotion of the inviter.
+        if (roleRank(invitedRole) >= ROLE_RANK_HR_MANAGER) {
+            TenantMembership inviterMembership = membershipRepository
+                    .findByUserIdAndTenantId(invitation.getInvitedBy().getId(), tenant.getId())
+                    .orElse(null);
+            if (inviterMembership == null || !"ACTIVE".equalsIgnoreCase(inviterMembership.getStatus())) {
+                throw new AccessDeniedException(
+                        "The invitation issuer is no longer authorized to grant this role");
+            }
+            assertActorCanAssignRole(inviterMembership, invitedRole);
+        }
+
         // Re-check capacity limit
         long activeCount = membershipRepository.countByTenantIdAndStatus(tenant.getId(), "ACTIVE");
         if (activeCount >= tenant.getMaxEmployees()) {
@@ -461,10 +600,11 @@ public class TenantService {
         }
 
         // Create or activate membership
-        TenantMembership membership = membershipRepository.findByUserIdAndTenantId(user.getId(), tenant.getId())
+        final AppUser acceptedUser = user;
+        TenantMembership membership = membershipRepository.findByUserIdAndTenantId(acceptedUser.getId(), tenant.getId())
                 .orElseGet(() -> {
                     TenantMembership m = TenantMembership.builder()
-                            .user(user)
+                            .user(acceptedUser)
                             .branch(invitation.getBranch())
                             .department(invitation.getDepartment())
                             .designation(invitation.getDesignation())
@@ -493,16 +633,35 @@ public class TenantService {
     }
 
     @Transactional
-    public void updateMembershipStatus(UUID tenantId, UUID membershipId, String status) {
-        TenantMembership membership = membershipRepository.findById(membershipId)
-                .filter(m -> m.getTenantId().equals(tenantId))
-                .orElseThrow(() -> new ResourceNotFoundException("Membership not found in this company"));
+    public void updateMembershipStatus(UUID tenantId, UUID actorUserId, UUID membershipId, String status) {
+        lockTenant(tenantId);
 
-        if (!List.of("ACTIVE", "SUSPENDED", "REVOKED").contains(status.toUpperCase())) {
+        String normalizedStatus = status == null ? "" : status.trim().toUpperCase(Locale.ROOT);
+        if (!List.of("ACTIVE", "SUSPENDED", "REVOKED").contains(normalizedStatus)) {
             throw new IllegalArgumentException("Invalid status: " + status);
         }
 
-        membership.setStatus(status.toUpperCase());
+        TenantMembership actor = getActiveActorMembership(tenantId, actorUserId);
+        TenantMembership membership = membershipRepository.findByIdAndTenantId(membershipId, tenantId)
+                .orElseThrow(() -> new ResourceNotFoundException("Membership not found in this company"));
+
+        assertActorCanManageMembership(actor, membership);
+
+        boolean targetIsActiveCompanyAdmin = "ACTIVE".equalsIgnoreCase(membership.getStatus())
+                && hasRole(membership, "COMPANY_ADMIN");
+
+        if (!"ACTIVE".equals(normalizedStatus)
+                && membership.getUser().getId().equals(actorUserId)) {
+            throw new IllegalStateException("You cannot suspend or deactivate your own membership");
+        }
+
+        if (targetIsActiveCompanyAdmin && !"ACTIVE".equals(normalizedStatus)
+                && countActiveCompanyAdmins(tenantId) <= 1) {
+            throw new IllegalStateException(
+                    "Cannot suspend or deactivate the last active COMPANY_ADMIN");
+        }
+
+        membership.setStatus(normalizedStatus);
         membershipRepository.save(membership);
     }
 
@@ -513,16 +672,22 @@ public class TenantService {
     }
 
     @Transactional
-    public MemberResponseDto updateMemberRoles(UUID tenantId, UUID membershipId, UpdateMemberRolesRequest request) {
-        TenantMembership membership = membershipRepository.findById(membershipId)
-                .filter(m -> m.getTenantId().equals(tenantId))
+    public MemberResponseDto updateMemberRoles(
+            UUID tenantId, UUID actorUserId, UUID membershipId, UpdateMemberRolesRequest request) {
+        lockTenant(tenantId);
+
+        TenantMembership actor = getActiveActorMembership(tenantId, actorUserId);
+        TenantMembership membership = membershipRepository.findByIdAndTenantId(membershipId, tenantId)
                 .orElseThrow(() -> new ResourceNotFoundException("Membership not found in this company"));
+
+        assertActorCanManageMembership(actor, membership);
 
         List<Role> roles = roleRepository.findAllById(request.getRoleIds());
         if (roles.size() != new HashSet<>(request.getRoleIds()).size()) {
             throw new IllegalArgumentException("One or more requested roles do not exist");
         }
-        // Verify roles belong to this tenant or are system roles
+        // Verify roles belong to this tenant or are system roles, and ensure the
+        // actor cannot grant a role at or above their own privilege level.
         for (Role r : roles) {
             if (r.getTenantId() != null && !r.getTenantId().equals(tenantId)) {
                 throw new IllegalArgumentException("Role " + r.getName() + " does not belong to this company");
@@ -530,11 +695,51 @@ public class TenantService {
             if ("SUPER_ADMIN".equalsIgnoreCase(r.getName())) {
                 throw new AccessDeniedException("Cannot assign SUPER_ADMIN role to company members");
             }
+            assertActorCanAssignRole(actor, r);
+        }
+
+        boolean targetIsActiveCompanyAdmin = "ACTIVE".equalsIgnoreCase(membership.getStatus())
+                && hasRole(membership, "COMPANY_ADMIN");
+        boolean newRolesContainCompanyAdmin = roles.stream()
+                .anyMatch(r -> "COMPANY_ADMIN".equalsIgnoreCase(r.getName()));
+
+        if (targetIsActiveCompanyAdmin && !newRolesContainCompanyAdmin) {
+            if (membership.getUser().getId().equals(actorUserId)) {
+                throw new IllegalStateException("You cannot remove your own COMPANY_ADMIN role");
+            }
+            if (countActiveCompanyAdmins(tenantId) <= 1) {
+                throw new IllegalStateException("Cannot remove the last active COMPANY_ADMIN role");
+            }
         }
 
         membership.setRoles(new HashSet<>(roles));
         membership = membershipRepository.save(membership);
         return mapToMemberResponseDto(membership);
+    }
+
+    @Transactional(readOnly = true)
+    public List<String> getAvailableEmployeeCodes(UUID tenantId) {
+        Tenant tenant = tenantRepository.findById(tenantId)
+                .orElseThrow(() -> new ResourceNotFoundException("Company not found"));
+        String prefix = (tenant.getCompanyCode() != null && !tenant.getCompanyCode().isBlank())
+                ? tenant.getCompanyCode().trim().toUpperCase()
+                : "EMP";
+
+        List<String> available = new ArrayList<>();
+        long seq = 1;
+        int attempts = 0;
+        while (available.size() < 15 && attempts < 1000) {
+            String candidate = String.format("%s-%04d", prefix, seq);
+            boolean taken = employeeRepository.existsByTenantIdAndEmployeeCode(tenantId, candidate)
+                    || membershipRepository.existsByTenantIdAndEmployeeCode(tenantId, candidate)
+                    || invitationRepository.existsByTenantIdAndEmployeeCodeAndStatus(tenantId, candidate, "PENDING");
+            if (!taken) {
+                available.add(candidate);
+            }
+            seq++;
+            attempts++;
+        }
+        return available;
     }
 
     @Transactional(readOnly = true)
@@ -560,6 +765,147 @@ public class TenantService {
         invitation.setStatus("REVOKED");
         invitationRepository.save(invitation);
         log.info("Invitation revoked: ID {} in tenant {}", invitationId, tenantId);
+    }
+
+    @Transactional
+    public void deleteRevokedInvitation(UUID tenantId, UUID invitationId) {
+        TenantInvitation invitation = invitationRepository.findByIdAndTenantId(invitationId, tenantId)
+                .orElseThrow(() -> new ResourceNotFoundException("Invitation not found in this company"));
+
+        if (!"REVOKED".equalsIgnoreCase(invitation.getStatus())) {
+            throw new IllegalStateException("Only REVOKED invitations can be deleted (Current status: " + invitation.getStatus() + ")");
+        }
+
+        invitationRepository.delete(invitation);
+        log.info("Revoked invitation deleted: ID {} in tenant {}", invitationId, tenantId);
+    }
+
+    private Tenant lockTenant(UUID tenantId) {
+        return tenantRepository.findByIdForUpdate(tenantId)
+                .orElseThrow(() -> new ResourceNotFoundException("Tenant not found"));
+    }
+
+    private TenantMembership getActiveActorMembership(UUID tenantId, UUID actorUserId) {
+        if (actorUserId == null) {
+            throw new AccessDeniedException("An authenticated company member is required");
+        }
+        TenantMembership membership = membershipRepository.findByUserIdAndTenantId(actorUserId, tenantId)
+                .orElseThrow(() -> new AccessDeniedException("Actor is not a member of this company"));
+        if (!"ACTIVE".equalsIgnoreCase(membership.getStatus())) {
+            throw new AccessDeniedException("Only an active company member can perform this action");
+        }
+        return membership;
+    }
+
+    private void assertActorCanManageMembership(TenantMembership actor, TenantMembership target) {
+        int actorRank = membershipRank(actor);
+        int targetRank = membershipRank(target);
+
+        if (actorRank < ROLE_RANK_HR_MANAGER) {
+            throw new AccessDeniedException(
+                    "Only HR managers and company administrators can manage members");
+        }
+
+        if (actorRank >= ROLE_RANK_COMPANY_ADMIN) {
+            if (targetRank > actorRank) {
+                throw new AccessDeniedException(
+                        "Cannot manage a member with a role above your own privilege level");
+            }
+            return;
+        }
+
+        if (targetRank >= actorRank) {
+            throw new AccessDeniedException(
+                    "Cannot manage a member with a role at or above your own privilege level");
+        }
+
+        // Custom roles have no fixed rank, so also require that every target role
+        // is one the actor could itself assign. This prevents an HR manager from
+        // stripping a more privileged custom role from another member.
+        if (target.getRoles() != null
+                && target.getRoles().stream().anyMatch(role -> !canActorAssignRole(actor, role))) {
+            throw new AccessDeniedException(
+                    "Cannot manage a member whose roles exceed your privilege level");
+        }
+    }
+
+    private void assertActorCanAssignRole(TenantMembership actor, Role role) {
+        String roleName = role.getName() == null ? "" : role.getName();
+        if ("SUPER_ADMIN".equalsIgnoreCase(roleName)) {
+            throw new AccessDeniedException("Cannot assign the SUPER_ADMIN role to company members");
+        }
+        if (!canActorAssignRole(actor, role)) {
+            throw new AccessDeniedException(
+                    "Cannot assign role " + roleName + " at or above your privilege level");
+        }
+    }
+
+    private boolean canActorAssignRole(TenantMembership actor, Role role) {
+        String roleName = role.getName() == null ? "" : role.getName();
+        if ("SUPER_ADMIN".equalsIgnoreCase(roleName)) {
+            return false;
+        }
+
+        int actorRank = membershipRank(actor);
+        if (actorRank < ROLE_RANK_HR_MANAGER) {
+            return false;
+        }
+
+        Integer targetRank = ROLE_RANKS.get(roleName.toUpperCase(Locale.ROOT));
+        if (targetRank == null) {
+            // Custom tenant role: a non-admin actor may only grant it when every
+            // permission on the custom role is already held by the actor.
+            return actorRank >= ROLE_RANK_COMPANY_ADMIN || actorHoldsAllPermissions(actor, role);
+        }
+
+        if (actorRank >= ROLE_RANK_COMPANY_ADMIN) {
+            return targetRank <= actorRank;
+        }
+
+        // HR_MANAGER and any lower role may only grant strictly lower roles.
+        return targetRank < actorRank;
+    }
+
+    private boolean actorHoldsAllPermissions(TenantMembership actor, Role role) {
+        if (role.getPermissions() == null || role.getPermissions().isEmpty()) {
+            return true;
+        }
+        Set<String> actorPermissions = actor.getRoles().stream()
+                .filter(Objects::nonNull)
+                .flatMap(r -> r.getPermissions().stream())
+                .map(p -> p.getCode())
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+        return role.getPermissions().stream()
+                .map(p -> p.getCode())
+                .allMatch(actorPermissions::contains);
+    }
+
+    private int membershipRank(TenantMembership membership) {
+        if (membership.getRoles() == null || membership.getRoles().isEmpty()) {
+            return 0;
+        }
+        return membership.getRoles().stream()
+                .mapToInt(this::roleRank)
+                .max()
+                .orElse(0);
+    }
+
+    private int roleRank(Role role) {
+        if (role == null || role.getName() == null) {
+            return 0;
+        }
+        return ROLE_RANKS.getOrDefault(role.getName().toUpperCase(Locale.ROOT), 0);
+    }
+
+    private boolean hasRole(TenantMembership membership, String roleName) {
+        return membership.getRoles() != null && membership.getRoles().stream()
+                .anyMatch(r -> roleName.equalsIgnoreCase(r.getName()));
+    }
+
+    private long countActiveCompanyAdmins(UUID tenantId) {
+        return membershipRepository.countByTenantIdAndStatusAndRoleName(
+                tenantId, "ACTIVE", "COMPANY_ADMIN");
     }
 
     private MemberResponseDto mapToMemberResponseDto(TenantMembership m) {

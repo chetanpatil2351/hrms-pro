@@ -15,6 +15,7 @@ import java.util.UUID;
 public class InvitationResponseDto {
     private UUID id;
     private UUID tenantId;
+    private String companyName;
     private String email;
     private String roleName;
     private String branchName;

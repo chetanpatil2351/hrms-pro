@@ -132,6 +132,20 @@ public class OfferController {
         ));
     }
 
+    @PostMapping("/{id}/onboard")
+    @PreAuthorize("hasAuthority('PERM_recruitment:offer:update') or hasAnyRole('COMPANY_ADMIN', 'SUPER_ADMIN', 'HR_MANAGER')")
+    @Operation(summary = "Onboard an accepted job offer into Employee Management")
+    public ResponseEntity<ApiResponse<OfferResponse>> onboard(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @PathVariable UUID id,
+            @RequestParam(required = false) String employeeCode
+    ) {
+        return ResponseEntity.ok(ApiResponse.success(
+                offerService.onboardAcceptedOffer(id, employeeCode, principal),
+                "Candidate onboarded as employee"
+        ));
+    }
+
     @DeleteMapping("/{id}")
     @PreAuthorize("hasAuthority('PERM_recruitment:offer:delete') or hasAnyRole('COMPANY_ADMIN', 'SUPER_ADMIN', 'HR_MANAGER')")
     @Operation(summary = "Delete a non-accepted offer")

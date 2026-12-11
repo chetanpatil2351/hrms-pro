@@ -14,4 +14,6 @@ public class AcceptInvitationRequest {
 
     @NotBlank(message = "Invitation token is required")
     private String token;
+
+    private String password;
 }

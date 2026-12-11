@@ -5,7 +5,9 @@ import jakarta.persistence.*;
 import lombok.*;
 
 import java.math.BigDecimal;
+import java.time.Instant;
 import java.time.LocalDate;
+import java.util.UUID;
 
 @Getter
 @Setter
@@ -30,4 +32,10 @@ public class Offer extends BaseTenantEntity {
     @Enumerated(EnumType.STRING)
     @Column(name = "status", nullable = false, length = 30)
     private OfferStatus status = OfferStatus.PENDING;
+
+    @Column(name = "onboarded_employee_id")
+    private UUID onboardedEmployeeId;
+
+    @Column(name = "onboarded_at")
+    private Instant onboardedAt;
 }

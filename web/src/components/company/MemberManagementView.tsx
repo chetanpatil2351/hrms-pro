@@ -4,8 +4,10 @@ import {
   updateMemberStatus,
   updateMemberRoles,
   getInvitations,
+  getAvailableEmployeeCodes,
   inviteMember,
   revokeInvitation,
+  deleteRevokedInvitation,
   getBranches,
   getDepartments,
   type Member,
@@ -27,6 +29,8 @@ export const MemberManagementView: React.FC = () => {
 
   // Invite modal
   const [inviteModalOpen, setInviteModalOpen] = useState(false);
+  const [availableCodes, setAvailableCodes] = useState<string[]>([]);
+  const [inviteError, setInviteError] = useState<string | null>(null);
   const [inviteForm, setInviteForm] = useState({
     email: '',
     roleId: '',
@@ -68,8 +72,9 @@ export const MemberManagementView: React.FC = () => {
     }
   }
 
-  function openInviteModal() {
+  async function openInviteModal() {
     const defaultRole = roles.find(r => r.name === 'EMPLOYEE') || roles[0];
+    setInviteError(null);
     setInviteForm({
       email: '',
       roleId: defaultRole ? defaultRole.id : '',
@@ -79,12 +84,19 @@ export const MemberManagementView: React.FC = () => {
       employeeCode: '',
     });
     setInviteModalOpen(true);
+    try {
+      const codesRes = await getAvailableEmployeeCodes();
+      setAvailableCodes(codesRes.data || []);
+    } catch {
+      setAvailableCodes([]);
+    }
   }
 
   async function handleInviteSubmit(e: React.FormEvent) {
     e.preventDefault();
+    setInviteError(null);
     try {
-      const res = await inviteMember({
+      await inviteMember({
         email: inviteForm.email,
         roleId: inviteForm.roleId,
         branchId: inviteForm.branchId || undefined,
@@ -96,7 +108,7 @@ export const MemberManagementView: React.FC = () => {
       setInviteModalOpen(false);
       loadAll();
     } catch (err: any) {
-      alert(err.message || 'Failed to send invitation');
+      setInviteError(err.message || 'Failed to send invitation');
     }
   }
 
@@ -107,6 +119,16 @@ export const MemberManagementView: React.FC = () => {
       loadAll();
     } catch (err: any) {
       alert(err.message || 'Failed to revoke invitation');
+    }
+  }
+
+  async function handleDeleteInvitation(id: string) {
+    if (!confirm('Are you sure you want to permanently delete this revoked invitation?')) return;
+    try {
+      await deleteRevokedInvitation(id);
+      loadAll();
+    } catch (err: any) {
+      alert(err.message || 'Failed to delete invitation');
     }
   }
 
@@ -272,6 +294,11 @@ export const MemberManagementView: React.FC = () => {
                           Revoke
                         </button>
                       )}
+                      {inv.status === 'REVOKED' && (
+                        <button className="text-btn danger-text" onClick={() => handleDeleteInvitation(inv.id)}>
+                          Delete
+                        </button>
+                      )}
                     </td>
                   </tr>
                 ))
@@ -290,6 +317,11 @@ export const MemberManagementView: React.FC = () => {
               <button className="close-btn" onClick={() => setInviteModalOpen(false)}>&times;</button>
             </div>
             <form onSubmit={handleInviteSubmit}>
+              {inviteError && (
+                <div className="alert-error" style={{ marginBottom: 16 }}>
+                  {inviteError}
+                </div>
+              )}
               <div className="form-group">
                 <label>Email Address *</label>
                 <input
@@ -353,12 +385,15 @@ export const MemberManagementView: React.FC = () => {
 
               <div className="form-group">
                 <label>Employee Code</label>
-                <input
-                  type="text"
-                  placeholder="e.g. EMP-1042"
+                <select
                   value={inviteForm.employeeCode}
                   onChange={e => setInviteForm({ ...inviteForm, employeeCode: e.target.value })}
-                />
+                >
+                  <option value="">Auto-assign on acceptance</option>
+                  {availableCodes.map(code => (
+                    <option key={code} value={code}>{code}</option>
+                  ))}
+                </select>
               </div>
 
               <div className="modal-actions">

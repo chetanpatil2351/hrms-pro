@@ -135,7 +135,7 @@ export default function RecruitmentScreen({ token, roles }: RecruitmentScreenPro
     setError('');
     try {
       const q = search.trim() || undefined;
-      const [sumRes, reqRes, postRes, candRes, appRes, intRes, offRes] = await Promise.all([
+      const results = await Promise.allSettled([
         getRecruitmentSummary(),
         getRequisitions(q),
         getPostings(q),
@@ -144,13 +144,25 @@ export default function RecruitmentScreen({ token, roles }: RecruitmentScreenPro
         getInterviews(q),
         getOffers(q),
       ]);
-      setSummary(sumRes.data || null);
-      setRequisitions(reqRes.data?.content || []);
-      setPostings(postRes.data?.content || []);
-      setCandidates(candRes.data?.content || []);
-      setApplications(appRes.data?.content || []);
-      setInterviews(intRes.data?.content || []);
-      setOffers(offRes.data?.content || []);
+      const [sumRes, reqRes, postRes, candRes, appRes, intRes, offRes] = results;
+
+      setSummary(sumRes.status === 'fulfilled' ? sumRes.value.data || null : null);
+      setRequisitions(reqRes.status === 'fulfilled' ? reqRes.value.data?.content || [] : []);
+      setPostings(postRes.status === 'fulfilled' ? postRes.value.data?.content || [] : []);
+      setCandidates(candRes.status === 'fulfilled' ? candRes.value.data?.content || [] : []);
+      setApplications(appRes.status === 'fulfilled' ? appRes.value.data?.content || [] : []);
+      setInterviews(intRes.status === 'fulfilled' ? intRes.value.data?.content || [] : []);
+      setOffers(offRes.status === 'fulfilled' ? offRes.value.data?.content || [] : []);
+
+      const failed = results.filter((r): r is PromiseRejectedResult => r.status === 'rejected');
+      if (failed.length === results.length) {
+        const firstErr = failed[0]?.reason;
+        setError(firstErr instanceof Error ? firstErr.message : 'Unable to load recruitment data');
+      } else if (failed.length > 0) {
+        const firstErr = failed[0]?.reason;
+        const msg = firstErr instanceof Error ? firstErr.message : 'Some sections could not be loaded';
+        setError(`Partial data loaded (${failed.length} section(s) unavailable: ${msg})`);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to load recruitment data');
     } finally {

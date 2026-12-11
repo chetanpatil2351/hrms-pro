@@ -25,7 +25,7 @@ public class PayrollController {
 
     // --- Preview ---
     @PostMapping("/periods/{id}/preview")
-    @PreAuthorize("hasAuthority('ADMIN') or hasAuthority('HR_MANAGER')")
+    @PreAuthorize("hasAuthority('PERM_payroll:read') or hasAnyRole('COMPANY_ADMIN', 'SUPER_ADMIN', 'PAYROLL_MANAGER', 'HR_MANAGER')")
     public ResponseEntity<ApiResponse<PayrollPreviewDto>> previewPayroll(@PathVariable UUID id) {
         PayrollPreviewDto preview = payrollService.previewPayrollRun(id);
         return ResponseEntity.ok(ApiResponse.success(preview, "Payroll preview generated successfully"));
@@ -33,7 +33,7 @@ public class PayrollController {
 
     // --- History: list runs for a period ---
     @GetMapping("/periods/{id}/runs")
-    @PreAuthorize("hasAuthority('ADMIN') or hasAuthority('HR_MANAGER')")
+    @PreAuthorize("hasAuthority('PERM_payroll:read') or hasAnyRole('COMPANY_ADMIN', 'SUPER_ADMIN', 'PAYROLL_MANAGER', 'HR_MANAGER')")
     public ResponseEntity<ApiResponse<List<PayrollRunDto>>> getPeriodRuns(@PathVariable UUID id) {
         List<PayrollRunDto> runs = payrollService.listRuns(id);
         return ResponseEntity.ok(ApiResponse.success(runs));
@@ -41,7 +41,7 @@ public class PayrollController {
 
     // --- History: run details ---
     @GetMapping("/runs/{runId}")
-    @PreAuthorize("hasAuthority('ADMIN') or hasAuthority('HR_MANAGER')")
+    @PreAuthorize("hasAuthority('PERM_payroll:read') or hasAnyRole('COMPANY_ADMIN', 'SUPER_ADMIN', 'PAYROLL_MANAGER', 'HR_MANAGER')")
     public ResponseEntity<ApiResponse<PayrollRunResultDto>> getRunDetails(@PathVariable UUID runId) {
         PayrollRunResultDto details = payrollService.getRunDetails(runId);
         return ResponseEntity.ok(ApiResponse.success(details));
@@ -50,7 +50,7 @@ public class PayrollController {
     // Existing endpoints (statutory rules, periods, calculate, approve, finalize, adjustments) follow below...
 
     @PostMapping("/statutory-rules")
-    @PreAuthorize("hasAuthority('ADMIN') or hasAuthority('HR_MANAGER')")
+    @PreAuthorize("hasAuthority('PERM_payroll:run') or hasAnyRole('COMPANY_ADMIN', 'SUPER_ADMIN', 'PAYROLL_MANAGER')")
     public ResponseEntity<ApiResponse<StatutoryRuleDto>> configureStatutoryRule(
             @Valid @RequestBody StatutoryRuleDto dto) {
         StatutoryRuleDto created = payrollService.configureStatutoryRule(dto);
@@ -59,7 +59,7 @@ public class PayrollController {
     }
 
     @GetMapping("/statutory-rules")
-    @PreAuthorize("hasAuthority('ADMIN') or hasAuthority('HR_MANAGER')")
+    @PreAuthorize("hasAuthority('PERM_payroll:read') or hasAnyRole('COMPANY_ADMIN', 'SUPER_ADMIN', 'PAYROLL_MANAGER', 'HR_MANAGER')")
     public ResponseEntity<ApiResponse<List<StatutoryRuleDto>>> getStatutoryRules(
             @RequestParam(required = false) Integer year) {
         return ResponseEntity.ok(ApiResponse.success(payrollService.getStatutoryRules(year)));
@@ -68,7 +68,7 @@ public class PayrollController {
     // --- Periods ---
 
     @PostMapping("/periods")
-    @PreAuthorize("hasAuthority('ADMIN') or hasAuthority('HR_MANAGER')")
+    @PreAuthorize("hasAuthority('PERM_payroll:run') or hasAnyRole('COMPANY_ADMIN', 'SUPER_ADMIN', 'PAYROLL_MANAGER')")
     public ResponseEntity<ApiResponse<PayrollPeriodDto>> createPeriod(
             @Valid @RequestBody PayrollPeriodDto dto) {
         PayrollPeriodDto created = payrollService.createPeriod(dto);
@@ -77,13 +77,13 @@ public class PayrollController {
     }
 
     @GetMapping("/periods")
-    @PreAuthorize("hasAuthority('ADMIN') or hasAuthority('HR_MANAGER')")
+    @PreAuthorize("hasAuthority('PERM_payroll:read') or hasAnyRole('COMPANY_ADMIN', 'SUPER_ADMIN', 'PAYROLL_MANAGER', 'HR_MANAGER')")
     public ResponseEntity<ApiResponse<Page<PayrollPeriodDto>>> getPeriods(Pageable pageable) {
         return ResponseEntity.ok(ApiResponse.success(payrollService.getPeriods(pageable)));
     }
 
     @GetMapping("/periods/{id}")
-    @PreAuthorize("hasAuthority('ADMIN') or hasAuthority('HR_MANAGER')")
+    @PreAuthorize("hasAuthority('PERM_payroll:read') or hasAnyRole('COMPANY_ADMIN', 'SUPER_ADMIN', 'PAYROLL_MANAGER', 'HR_MANAGER')")
     public ResponseEntity<ApiResponse<PayrollPeriodDto>> getPeriod(@PathVariable UUID id) {
         return ResponseEntity.ok(ApiResponse.success(payrollService.getPeriod(id)));
     }
@@ -91,7 +91,7 @@ public class PayrollController {
     // --- Calculation, Approval, Finalization ---
 
     @PostMapping("/periods/{id}/calculate")
-    @PreAuthorize("hasAuthority('ADMIN') or hasAuthority('HR_MANAGER')")
+    @PreAuthorize("hasAuthority('PERM_payroll:run') or hasAnyRole('COMPANY_ADMIN', 'SUPER_ADMIN', 'PAYROLL_MANAGER')")
     public ResponseEntity<ApiResponse<PayrollRunResultDto>> calculatePayroll(
             @PathVariable UUID id,
             @AuthenticationPrincipal UserPrincipal principal) {
@@ -100,7 +100,7 @@ public class PayrollController {
     }
 
     @PostMapping("/periods/{id}/approve")
-    @PreAuthorize("hasAuthority('ADMIN') or hasAuthority('HR_MANAGER')")
+    @PreAuthorize("hasAuthority('PERM_payroll:approve') or hasAnyRole('COMPANY_ADMIN', 'SUPER_ADMIN', 'PAYROLL_MANAGER')")
     public ResponseEntity<ApiResponse<PayrollPeriodDto>> approvePayroll(
             @PathVariable UUID id) {
         PayrollPeriodDto result = payrollService.approvePeriod(id);
@@ -108,7 +108,7 @@ public class PayrollController {
     }
 
     @PostMapping("/periods/{id}/finalize")
-    @PreAuthorize("hasAuthority('ADMIN')")
+    @PreAuthorize("hasAuthority('PERM_payroll:finalize') or hasAnyRole('COMPANY_ADMIN', 'SUPER_ADMIN', 'PAYROLL_MANAGER')")
     public ResponseEntity<ApiResponse<PayrollPeriodDto>> finalizePayroll(
             @PathVariable UUID id,
             @AuthenticationPrincipal UserPrincipal principal) {
@@ -118,8 +118,18 @@ public class PayrollController {
 
     // --- Adjustments ---
 
+    @GetMapping("/adjustments")
+    @PreAuthorize("hasAuthority('PERM_payroll:read') or hasAnyRole('COMPANY_ADMIN', 'SUPER_ADMIN', 'PAYROLL_MANAGER', 'HR_MANAGER', 'ACCOUNTANT')")
+    public ResponseEntity<ApiResponse<org.springframework.data.domain.Page<PayrollAdjustmentDto>>> getAdjustments(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @org.springframework.data.web.PageableDefault(size = 20, sort = "createdAt", direction = org.springframework.data.domain.Sort.Direction.DESC) org.springframework.data.domain.Pageable pageable) {
+        return ResponseEntity.ok(ApiResponse.success(
+                payrollService.getAdjustments(principal.getTenantId(), pageable),
+                "Payroll adjustments retrieved successfully"));
+    }
+
     @PostMapping("/adjustments")
-    @PreAuthorize("hasAuthority('ADMIN') or hasAuthority('HR_MANAGER')")
+    @PreAuthorize("hasAuthority('PERM_payroll:run') or hasAnyRole('COMPANY_ADMIN', 'SUPER_ADMIN', 'PAYROLL_MANAGER')")
     public ResponseEntity<ApiResponse<PayrollAdjustmentDto>> addAdjustment(
             @Valid @RequestBody PayrollAdjustmentDto dto,
             @AuthenticationPrincipal UserPrincipal principal) {

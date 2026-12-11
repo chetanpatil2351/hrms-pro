@@ -1,4 +1,4 @@
 #!/usr/bin/env sh
 set -e
 DIR="$(cd "$(dirname "$0")" && pwd)"
-java -jar "$DIR/.mvn/wrapper/maven-wrapper.jar" "$@"
+exec java -Dmaven.multiModuleProjectDirectory="$DIR" -classpath "$DIR/.mvn/wrapper/maven-wrapper.jar" org.apache.maven.wrapper.MavenWrapperMain "$@"

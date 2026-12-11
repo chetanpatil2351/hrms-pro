@@ -13,7 +13,7 @@ import {
 } from '../../services/tenantService';
 
 export const BranchDepartmentView: React.FC = () => {
-  const [activeTab, setActiveTab] = useState<'branches' | 'departments'>('branches');
+  const [activeTab, setActiveTab] = useState<'branches' | 'departments' | 'org-chart'>('branches');
   const [branches, setBranches] = useState<Branch[]>([]);
   const [departments, setDepartments] = useState<Department[]>([]);
   const [loading, setLoading] = useState(false);
@@ -164,12 +164,61 @@ export const BranchDepartmentView: React.FC = () => {
         >
           Departments ({departments.length})
         </button>
+        <button
+          className={`tab-btn ${activeTab === 'org-chart' ? 'active' : ''}`}
+          onClick={() => setActiveTab('org-chart')}
+        >
+          Org Chart
+        </button>
       </div>
 
       {error && <div className="error-banner">{error}</div>}
 
       {loading ? (
         <div className="loading-state">Loading organization structure...</div>
+      ) : activeTab === 'org-chart' ? (
+        <div style={{ display: 'grid', gap: '16px', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))' }}>
+          {branches.length === 0 ? (
+            <div className="empty-state">No branches configured yet.</div>
+          ) : (
+            branches.map((branch) => {
+              const branchDepts = departments.filter((d) => d.branchId === branch.id);
+              return (
+                <div
+                  key={branch.id}
+                  className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-700 dark:bg-slate-800"
+                >
+                  <div className="mb-3 flex items-center justify-between border-b border-slate-200 pb-3 dark:border-slate-700">
+                    <div>
+                      <div className="font-semibold text-slate-900 dark:text-slate-100">{branch.name}</div>
+                      <div className="text-xs text-slate-500">
+                        {branch.code} {branch.city ? `• ${branch.city}` : ''}
+                      </div>
+                    </div>
+                    <span className={`status-badge ${branch.active ? 'active' : 'inactive'}`}>
+                      {branch.active ? 'Active' : 'Inactive'}
+                    </span>
+                  </div>
+                  <div style={{ display: 'grid', gap: '8px', paddingLeft: '12px', borderLeft: '2px solid #e2e8f0' }}>
+                    {branchDepts.length === 0 ? (
+                      <div className="text-xs text-slate-400">No departments assigned</div>
+                    ) : (
+                      branchDepts.map((dept) => (
+                        <div
+                          key={dept.id}
+                          className="flex items-center justify-between rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-900/40"
+                        >
+                          <span className="font-medium text-slate-800 dark:text-slate-200">{dept.name}</span>
+                          <span className="text-xs text-slate-500">{dept.code}</span>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                </div>
+              );
+            })
+          )}
+        </div>
       ) : activeTab === 'branches' ? (
         <div className="table-card">
           <table className="data-table">

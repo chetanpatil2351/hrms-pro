@@ -4,6 +4,9 @@ import com.hrmspro.common.response.ApiResponse;
 import com.hrmspro.config.security.UserPrincipal;
 import com.hrmspro.modules.auth.dto.*;
 import com.hrmspro.modules.auth.service.AuthService;
+import com.hrmspro.modules.auth.service.PasswordResetService;
+import com.hrmspro.modules.auth.service.PhonePasswordResetService;
+import jakarta.servlet.http.HttpServletRequest;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
@@ -22,6 +25,8 @@ import java.util.List;
 public class AuthController {
 
     private final AuthService authService;
+    private final PasswordResetService passwordResetService;
+    private final PhonePasswordResetService phonePasswordResetService;
 
     @PostMapping("/register")
     @Operation(summary = "Register new global user account")
@@ -77,5 +82,63 @@ public class AuthController {
             @AuthenticationPrincipal UserPrincipal principal
     ) {
         return ResponseEntity.ok(ApiResponse.success(principal, "Current authenticated user"));
+    }
+
+    @PostMapping("/forgot-password")
+    @Operation(summary = "Request a password reset token")
+    public ResponseEntity<ApiResponse<Void>> forgotPassword(
+            @Valid @RequestBody ForgotPasswordRequest request,
+            HttpServletRequest httpRequest
+    ) {
+        passwordResetService.requestPasswordReset(request.getEmail(), httpRequest.getRemoteAddr());
+        return ResponseEntity.ok(ApiResponse.success(
+                null,
+                "If an account with that email exists, a password reset link has been sent."
+        ));
+    }
+
+    @PostMapping("/reset-password")
+    @Operation(summary = "Reset password using a valid one-time reset token")
+    public ResponseEntity<ApiResponse<Void>> resetPassword(
+            @Valid @RequestBody ResetPasswordRequest request
+    ) {
+        passwordResetService.resetPassword(request.getToken(), request.getNewPassword());
+        return ResponseEntity.ok(ApiResponse.success(null, "Password has been reset successfully."));
+    }
+
+    @PostMapping("/forgot-password/phone")
+    @Operation(summary = "Request a password reset OTP via registered phone number")
+    public ResponseEntity<ApiResponse<Void>> forgotPasswordByPhone(
+            @Valid @RequestBody ForgotPasswordPhoneRequest request,
+            HttpServletRequest httpRequest
+    ) {
+        phonePasswordResetService.requestPhoneOtp(request.getPhone(), httpRequest.getRemoteAddr());
+        return ResponseEntity.ok(ApiResponse.success(
+                null,
+                "If an account with that phone number exists, a verification OTP has been sent."
+        ));
+    }
+
+    @PostMapping("/reset-password/phone")
+    @Operation(summary = "Reset password using a valid phone OTP")
+    public ResponseEntity<ApiResponse<Void>> resetPasswordByPhone(
+            @Valid @RequestBody ResetPasswordPhoneRequest request
+    ) {
+        phonePasswordResetService.resetPasswordWithPhoneOtp(
+                request.getPhone(),
+                request.getOtp(),
+                request.getNewPassword()
+        );
+        return ResponseEntity.ok(ApiResponse.success(null, "Password has been reset successfully."));
+    }
+
+    @PostMapping("/change-password")
+    @Operation(summary = "Change password for the currently authenticated user")
+    public ResponseEntity<ApiResponse<Void>> changePassword(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @Valid @RequestBody ChangePasswordRequest request
+    ) {
+        authService.changePassword(principal.getUserId(), request);
+        return ResponseEntity.ok(ApiResponse.success(null, "Password changed successfully. Please log in again."));
     }
 }

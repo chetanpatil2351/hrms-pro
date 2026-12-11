@@ -36,13 +36,13 @@ public interface LeaveApplicationRepository extends JpaRepository<LeaveApplicati
     @Query("""
         SELECT a FROM LeaveApplication a
         WHERE a.tenantId = :tenantId
-          AND (:employeeId IS NULL OR a.employee.id = :employeeId)
-          AND (:branchId IS NULL OR a.employee.branch.id = :branchId)
-          AND (:departmentId IS NULL OR a.employee.department.id = :departmentId)
-          AND (:leaveTypeId IS NULL OR a.leaveType.id = :leaveTypeId)
-          AND (:status IS NULL OR a.status = :status)
-          AND (:startDate IS NULL OR a.endDate >= :startDate)
-          AND (:endDate IS NULL OR a.startDate <= :endDate)
+          AND (cast(:employeeId as uuid) IS NULL OR a.employee.id = :employeeId)
+          AND (cast(:branchId as uuid) IS NULL OR a.employee.branch.id = :branchId)
+          AND (cast(:departmentId as uuid) IS NULL OR a.employee.department.id = :departmentId)
+          AND (cast(:leaveTypeId as uuid) IS NULL OR a.leaveType.id = :leaveTypeId)
+          AND (cast(:status as string) IS NULL OR a.status = :status)
+          AND (cast(:startDate as date) IS NULL OR a.endDate >= :startDate)
+          AND (cast(:endDate as date) IS NULL OR a.startDate <= :endDate)
         ORDER BY a.startDate DESC
         """)
     Page<LeaveApplication> findLeaveReports(

@@ -16,7 +16,10 @@ import com.hrmspro.modules.employee.EmployeeService;
 import com.hrmspro.modules.employee.dto.CreateEmployeeRequest;
 import com.hrmspro.modules.employee.dto.EmployeeResponseDto;
 import com.hrmspro.modules.shift.dto.*;
+import com.hrmspro.modules.tenant.TenantMembership;
+import com.hrmspro.modules.tenant.TenantMembershipRepository;
 import com.hrmspro.modules.tenant.TenantService;
+import com.hrmspro.modules.user.AppUserRepository;
 import com.hrmspro.modules.tenant.dto.CreateTenantRequest;
 import com.hrmspro.modules.tenant.dto.TenantResponseDto;
 import org.junit.jupiter.api.AfterEach;
@@ -87,6 +90,12 @@ public class ShiftManagementAndSchedulingTests {
     @Autowired
     private EmployeeRepository employeeRepository;
 
+    @Autowired
+    private TenantMembershipRepository tenantMembershipRepository;
+
+    @Autowired
+    private AppUserRepository appUserRepository;
+
     private UUID tenantId;
     private UUID adminUserId;
     private UUID employeeUserId;
@@ -141,6 +150,14 @@ public class ShiftManagementAndSchedulingTests {
                 .branchId(branch.getId())
                 .build());
         employeeId = empDto.getId();
+
+        if (!tenantMembershipRepository.existsByUserIdAndTenantId(employeeUserId, tenantId)) {
+            TenantMembership membership = new TenantMembership();
+            membership.setUser(appUserRepository.getReferenceById(employeeUserId));
+            membership.setTenantId(tenantId);
+            membership.setStatus("ACTIVE");
+            tenantMembershipRepository.save(membership);
+        }
     }
 
     @Test

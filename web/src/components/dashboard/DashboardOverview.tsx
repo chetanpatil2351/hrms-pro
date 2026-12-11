@@ -19,11 +19,13 @@ import { getSummaryMetrics, getMyExpenses, type ExpenseSummaryDto } from '../../
 import { getMyAdvances, listAllForTenant } from '../../services/salaryAdvanceService';
 import { getMyLeaveBalances, getPendingLeaveApprovals, getHolidays, type HolidayDto } from '../../services/leaveService';
 import { getUnreadCount } from '../../services/notificationService';
+import { getCurrentTenant, type TenantDetails } from '../../services/tenantService';
 import { formatCurrency, formatDate, getMonthName } from '../../payroll/payrollUtils';
 
 interface DashboardOverviewProps {
   tenantName: string;
   isHrOrAdmin: boolean;
+  roles?: string[];
   stats: EmployeeStats | null;
   onNavigate: (
     screen:
@@ -50,10 +52,25 @@ const CHART_COLORS = ['#6257e8', '#16a34a', '#f59e0b', '#ef4444', '#06b6d4', '#8
 export default function DashboardOverview({
   tenantName,
   isHrOrAdmin,
+  roles = [],
   stats,
   onNavigate,
   onAddEmployee,
 }: DashboardOverviewProps) {
+  const isCompanyAdmin = roles.some(r => ['COMPANY_ADMIN', 'SUPER_ADMIN', 'ADMIN'].includes(r));
+  const isHrManager = !isCompanyAdmin && roles.includes('HR_MANAGER');
+  const dashboardTitle = isCompanyAdmin
+    ? 'Admin Dashboard'
+    : isHrManager || isHrOrAdmin
+      ? 'HR Dashboard'
+      : 'Employee Dashboard';
+  const dashboardSubtitle = isCompanyAdmin
+    ? 'Organization overview, workforce statistics, pending approvals, and subscription management.'
+    : isHrManager || isHrOrAdmin
+      ? 'Employee overview, attendance tracking, leave approvals, recruitment, and HR operations.'
+      : 'Personal attendance, leave balance, payslips, profile, and requests.';
+
+  const [tenantInfo, setTenantInfo] = useState<TenantDetails | null>(null);
   const [todayAttendance, setTodayAttendance] = useState<AttendanceResponseDto | null>(null);
   const [recentAttendance, setRecentAttendance] = useState<AttendanceResponseDto[]>([]);
   const [payrollPeriods, setPayrollPeriods] = useState<PayrollPeriodDto[]>([]);
@@ -124,6 +141,15 @@ export default function DashboardOverview({
           setPendingLeaveCount(leavePendingRes.success && leavePendingRes.data ? leavePendingRes.data.totalElements : 0);
           setSampleEmployees(empRes.success && empRes.data?.content ? empRes.data.content : []);
         }
+        if (isCompanyAdmin) {
+          getCurrentTenant()
+            .then(res => {
+              if (active && res.success && res.data) {
+                setTenantInfo(res.data);
+              }
+            })
+            .catch(() => {});
+        }
       } finally {
         if (active) setLoadingWidgets(false);
       }
@@ -174,23 +200,31 @@ export default function DashboardOverview({
       {/* Welcome & Quick Actions */}
       <div className="table-card" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '16px' }}>
         <div>
-          <h3 style={{ margin: '0 0 4px', fontSize: '18px' }}>Workspace Overview — {tenantName || 'Active Company'}</h3>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '4px' }}>
+            <h3 style={{ margin: 0, fontSize: '18px' }}>{dashboardTitle} — {tenantName || 'Active Company'}</h3>
+            <span className="status-badge active" style={{ fontSize: '11px' }}>
+              {isCompanyAdmin ? 'COMPANY_ADMIN' : isHrManager || isHrOrAdmin ? 'HR_MANAGER' : 'EMPLOYEE'}
+            </span>
+          </div>
           <p style={{ margin: 0, color: '#64748b', fontSize: '13px' }}>
-            Live workforce, attendance, leave, and payroll telemetry for your organization.
+            {dashboardSubtitle}
           </p>
         </div>
         <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
           <button type="button" className="secondary-btn" onClick={() => onNavigate('attendance')}>
-            ⏱️ Attendance
+            ⏱️ {isHrOrAdmin ? 'Attendance' : 'My Attendance'}
           </button>
           <button type="button" className="secondary-btn" onClick={() => onNavigate('ess')}>
-            🏖️ My ESS &amp; Leave
+            🏖️ {isHrOrAdmin ? 'ESS & Leave' : 'Leave & Payslips'}
           </button>
           <button type="button" className="secondary-btn" onClick={() => onNavigate('expenses')}>
-            🧾 Expenses ({myExpenseCount})
+            🧾 My Expenses ({myExpenseCount})
+          </button>
+          <button type="button" className="secondary-btn" onClick={() => onNavigate('notifications')}>
+            🔔 Notifications ({unreadNotifications})
           </button>
           <button type="button" className="secondary-btn" onClick={() => onNavigate('portal')}>
-            📱 Portal
+            👤 My Profile
           </button>
           {isHrOrAdmin && (
             <>
@@ -204,6 +238,22 @@ export default function DashboardOverview({
           )}
         </div>
       </div>
+
+      {isCompanyAdmin && tenantInfo && (
+        <div className="table-card" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px', background: '#f8fafc' }}>
+          <div>
+            <strong style={{ fontSize: '14px', color: '#0f172a' }}>Subscription &amp; Organization</strong>
+            <p style={{ margin: '4px 0 0', fontSize: '13px', color: '#475569' }}>
+              Plan: <strong>{tenantInfo.subscriptionPlan || 'Standard'}</strong> &bull;
+              Seats: <strong>{stats?.totalEmployees ?? 0} / {tenantInfo.maxEmployees ?? '—'}</strong> &bull;
+              Company Code: <strong>{tenantInfo.companyCode}</strong>
+            </p>
+          </div>
+          <span className={`status-badge ${tenantInfo.active ? 'active' : 'inactive'}`}>
+            {tenantInfo.active ? 'ACTIVE' : 'INACTIVE'}
+          </span>
+        </div>
+      )}
 
       {/* KPI Grid */}
       <div className="dashboard-kpi-grid">

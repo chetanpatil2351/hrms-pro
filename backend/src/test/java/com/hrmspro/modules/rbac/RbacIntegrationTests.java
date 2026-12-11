@@ -86,7 +86,7 @@ class RbacIntegrationTests {
         TenantResponseDto tenant = tenantService.createTenant(adminUserId, CreateTenantRequest.builder()
                 .name("RBAC Test Corp " + uniqueSuffix)
                 .subdomain("rbac-" + uniqueSuffix)
-                .companyCode("RBC" + uniqueSuffix.substring(0, 3).toUpperCase())
+                .companyCode("RBC" + uniqueSuffix.toUpperCase())
                 .email("admin@rbac-" + uniqueSuffix + ".com")
                 .build());
         tenantId = tenant.getId();

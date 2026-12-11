@@ -33,12 +33,12 @@ public interface InterviewRepository extends JpaRepository<Interview, UUID> {
         JOIN p.requisition r
         LEFT JOIN i.interviewer emp
         WHERE i.tenantId = :tenantId
-        AND (:applicationId IS NULL OR a.id = :applicationId)
-        AND (:interviewerId IS NULL OR emp.id = :interviewerId)
+        AND (cast(:applicationId as uuid) IS NULL OR a.id = :applicationId)
+        AND (cast(:interviewerId as uuid) IS NULL OR emp.id = :interviewerId)
         AND (:status IS NULL OR i.status = :status)
-        AND (:fromDate IS NULL OR i.scheduledAt >= :fromDate)
-        AND (:toDate IS NULL OR i.scheduledAt <= :toDate)
-        AND (:search IS NULL OR :search = ''
+        AND (cast(:fromDate as timestamp) IS NULL OR i.scheduledAt >= :fromDate)
+        AND (cast(:toDate as timestamp) IS NULL OR i.scheduledAt <= :toDate)
+        AND (cast(:search as string) IS NULL OR :search = ''
             OR LOWER(c.firstName) LIKE LOWER(CONCAT('%', :search, '%'))
             OR LOWER(c.lastName) LIKE LOWER(CONCAT('%', :search, '%'))
             OR LOWER(r.title) LIKE LOWER(CONCAT('%', :search, '%')))

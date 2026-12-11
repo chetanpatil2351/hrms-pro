@@ -6,6 +6,7 @@ import com.hrmspro.modules.tenant.exception.EmployeeLimitExceededException;
 import com.hrmspro.modules.tenant.exception.PlanConfigurationInvalidException;
 import com.hrmspro.modules.tenant.exception.StorageLimitExceededException;
 import com.hrmspro.modules.tenant.exception.SubscriptionInvalidException;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.validation.FieldError;
@@ -16,6 +17,7 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
 import java.util.HashMap;
 import java.util.Map;
 
+@Slf4j
 @RestControllerAdvice
 public class GlobalExceptionHandler {
 
@@ -85,7 +87,8 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(Exception.class)
     public ResponseEntity<ApiResponse<Void>> handleGeneralException(Exception ex) {
+        log.error("Unhandled exception occurred", ex);
         return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
-                .body(ApiResponse.error("An unexpected error occurred: " + ex.getMessage(), null));
+                .body(ApiResponse.error("An unexpected error occurred. Please try again later.", null));
     }
 }

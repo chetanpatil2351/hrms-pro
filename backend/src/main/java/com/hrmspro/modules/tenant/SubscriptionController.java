@@ -43,6 +43,16 @@ public class SubscriptionController {
         return ResponseEntity.status(HttpStatus.CREATED).body(ApiResponse.success(dto, "Subscription created"));
     }
 
+    @GetMapping("/subscriptions/current")
+    @PreAuthorize("hasAuthority('PERM_subscription:read') or hasAnyRole('COMPANY_ADMIN', 'SUPER_ADMIN')")
+    @Operation(summary = "Get current tenant subscription details")
+    public ResponseEntity<ApiResponse<SubscriptionDto>> getCurrentSubscription(
+            @AuthenticationPrincipal UserPrincipal principal) {
+        UUID tenantId = resolveAuthenticatedTenantId(principal, true);
+        SubscriptionDto dto = subscriptionService.getCurrentSubscription(tenantId);
+        return ResponseEntity.ok(ApiResponse.success(dto, "Current subscription retrieved"));
+    }
+
     @GetMapping("/subscriptions/{id}")
     @PreAuthorize("hasAuthority('PERM_subscription:read') or hasAnyRole('COMPANY_ADMIN', 'SUPER_ADMIN')")
     @Operation(summary = "Get subscription details by ID")

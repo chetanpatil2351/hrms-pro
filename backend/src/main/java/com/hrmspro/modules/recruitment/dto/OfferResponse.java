@@ -27,6 +27,8 @@ public class OfferResponse {
     private BigDecimal salary;
     private LocalDate startDate;
     private OfferStatus status;
+    private UUID onboardedEmployeeId;
+    private Instant onboardedAt;
     private Instant createdAt;
     private Instant updatedAt;
 }

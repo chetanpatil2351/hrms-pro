@@ -59,7 +59,7 @@ class RlsIT {
 
     @Container
     static PostgreSQLContainer<?> postgres =
-            new PostgreSQLContainer<>("postgres:15-alpine")
+            new PostgreSQLContainer<>("postgres:18.6-alpine")
                     .withDatabaseName("hrms_db")
                     .withUsername("postgres")
                     .withPassword("postgres")

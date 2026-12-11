@@ -192,6 +192,10 @@ export async function getInvitations(status?: string) {
   return apiRequest<ApiResponse<Invitation[]>>(`/members/invitations${query}`);
 }
 
+export async function getAvailableEmployeeCodes() {
+  return apiRequest<ApiResponse<string[]>>('/members/available-employee-codes');
+}
+
 export async function inviteMember(data: InviteMemberRequest) {
   return apiRequest<ApiResponse<Invitation & { rawToken?: string }>>('/members/invite', {
     method: 'POST',
@@ -202,5 +206,84 @@ export async function inviteMember(data: InviteMemberRequest) {
 export async function revokeInvitation(id: string) {
   return apiRequest<ApiResponse<void>>(`/members/invitations/${id}`, {
     method: 'DELETE',
+  });
+}
+
+export async function deleteRevokedInvitation(id: string) {
+  return apiRequest<ApiResponse<void>>(`/members/invitations/${id}/permanent`, {
+    method: 'DELETE',
+  });
+}
+
+export interface InvitationPreview {
+  id: string;
+  tenantId?: string;
+  email: string;
+  companyName?: string;
+  roleName?: string;
+  status: string;
+  expiresAt: string;
+}
+
+/** Backend messages that mean an account already owns the invited email. */
+export function isExistingAccountInvitationError(message: string): boolean {
+  return /already exists for this invitation|account already exists/i.test(message);
+}
+
+/** Backend messages that mean a different authenticated account tried to accept. */
+export function isWrongAccountInvitationError(message: string): boolean {
+  return /current authenticated account is|issued to .* but current authenticated/i.test(message);
+}
+
+/** Backend messages for invitations that can no longer be accepted. */
+export function isInactiveInvitationError(message: string): boolean {
+  return /expired|revoked|already been used|no longer valid/i.test(message);
+}
+
+export function normalizedEmail(value: string): string {
+  return value.trim().toLowerCase();
+}
+
+export type InvitationStage = 'new-user' | 'authenticated' | 'wrong-account';
+
+/**
+ * Decides which acceptance UI to show without trusting client state for identity.
+ * The backend still validates the JWT principal before accepting.
+ */
+export function resolveInvitationStage(
+  currentEmail: string | null,
+  invitationEmail: string
+): InvitationStage {
+  if (!currentEmail) return 'new-user';
+  return normalizedEmail(currentEmail) === normalizedEmail(invitationEmail)
+    ? 'authenticated'
+    : 'wrong-account';
+}
+
+export async function previewInvitation(token: string) {
+  return apiRequest<ApiResponse<InvitationPreview>>(
+    `/invitations/preview?token=${encodeURIComponent(token)}`,
+    { skipAuth: true }
+  );
+}
+
+/** Public, new-user-only acceptance. Never attaches stored credentials. */
+export async function acceptInvitation(token: string, password: string) {
+  return apiRequest<ApiResponse<void>>('/members/accept-invitation', {
+    method: 'POST',
+    body: JSON.stringify({ token, password }),
+    skipAuth: true,
+  });
+}
+
+/**
+ * Authenticated acceptance for an existing account. The backend derives the
+ * user from the JWT principal; the client only supplies the invitation token.
+ */
+export async function acceptAuthenticatedInvitation(token: string) {
+  return apiRequest<ApiResponse<void>>('/members/accept-invitation', {
+    method: 'POST',
+    body: JSON.stringify({ token }),
+    forceAuth: true,
   });
 }

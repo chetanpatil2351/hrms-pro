@@ -122,6 +122,13 @@ public class SubscriptionService {
     }
 
     @Transactional(readOnly = true)
+    public SubscriptionDto getCurrentSubscription(UUID tenantId) {
+        Subscription sub = subscriptionRepository.findByTenantId(tenantId)
+                .orElseThrow(() -> new ResourceNotFoundException("No subscription found for current tenant"));
+        return mapToDto(sub);
+    }
+
+    @Transactional(readOnly = true)
     public SubscriptionDto getSubscription(UUID tenantId, UUID subscriptionId) {
         Subscription sub = subscriptionRepository.findById(subscriptionId)
                 .orElseThrow(() -> new ResourceNotFoundException("Subscription not found"));

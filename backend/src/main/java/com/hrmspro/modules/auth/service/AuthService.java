@@ -1,5 +1,7 @@
 package com.hrmspro.modules.auth.service;
 
+import com.hrmspro.common.exception.ResourceNotFoundException;
+
 import com.hrmspro.config.security.JwtService;
 import com.hrmspro.common.context.RlsContextService;
 import com.hrmspro.modules.auth.service.LoginAttemptService;
@@ -20,12 +22,7 @@ import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import com.hrmspro.modules.auth.dto.AuthResponse;
-import com.hrmspro.modules.auth.dto.LoginRequest;
-import com.hrmspro.modules.auth.dto.RegisterRequest;
-import com.hrmspro.modules.auth.dto.RefreshTokenRequest;
-import com.hrmspro.modules.auth.dto.UserProfileDto;
-import com.hrmspro.modules.auth.dto.TenantMembershipDto;
+
 import com.hrmspro.modules.auth.dto.*;
 
 import java.security.SecureRandom;
@@ -161,7 +158,7 @@ public class AuthService {
 
         rlsContextService.setTenantId(activeTenantId);
         List<String> permissionCodes = extractPermissionCodes(activeMembership);
-        String accessToken = jwtService.generateAccessToken(user.getId(), activeTenantId, activeMembershipId, roleNames, permissionCodes);
+        String accessToken = jwtService.generateAccessToken(user.getId(), user.getEmail(), activeTenantId, activeMembershipId, roleNames, permissionCodes);
 
 
 
@@ -302,7 +299,7 @@ public class AuthService {
         }
 
         List<String> permissionCodes = extractPermissionCodes(storedToken.getMembership());
-        String accessToken = jwtService.generateAccessToken(user.getId(), activeTenantId, activeMembershipId, roleNames, permissionCodes);
+        String accessToken = jwtService.generateAccessToken(user.getId(), user.getEmail(), activeTenantId, activeMembershipId, roleNames, permissionCodes);
 
         return AuthResponse.builder()
                 .accessToken(accessToken)
@@ -362,7 +359,7 @@ public class AuthService {
         }
 
         List<String> permissionCodes = extractPermissionCodes(targetMembership);
-        String accessToken = jwtService.generateAccessToken(user.getId(), targetTenantId, targetMembership.getId(), roleNames, permissionCodes);
+        String accessToken = jwtService.generateAccessToken(user.getId(), user.getEmail(), targetTenantId, targetMembership.getId(), roleNames, permissionCodes);
 
         // Issue rotated refresh token bound to new active tenant
         UUID familyId = UUID.randomUUID();
@@ -425,6 +422,23 @@ public class AuthService {
         return result;
     }
 
+    @Transactional
+    public void changePassword(UUID userId, ChangePasswordRequest request) {
+        AppUser user = userRepository.findById(userId)
+                .orElseThrow(() -> new ResourceNotFoundException("User not found"));
+
+        if (!passwordEncoder.matches(request.getCurrentPassword(), user.getPasswordHash())) {
+            throw new IllegalArgumentException("Current password is incorrect");
+        }
+
+        if (passwordEncoder.matches(request.getNewPassword(), user.getPasswordHash())) {
+            throw new IllegalArgumentException("New password must be different from current password");
+        }
+
+        user.setPasswordHash(passwordEncoder.encode(request.getNewPassword()));
+        userRepository.save(user);
+        refreshTokenRepository.revokeAllUserTokens(user.getId()); 
+    }
     private List<String> extractPermissionCodes(TenantMembership membership) {
         if (membership == null || membership.getRoles() == null) {
             return Collections.emptyList();

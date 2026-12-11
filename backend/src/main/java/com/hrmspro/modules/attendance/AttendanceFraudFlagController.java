@@ -28,7 +28,7 @@ public class AttendanceFraudFlagController {
     private final UserPrincipalHelper principalHelper;
 
     @GetMapping
-    @PreAuthorize("hasAnyAuthority('COMPANY_ADMIN','HR_MANAGER','ATTENDANCE_MANAGER')")
+    @PreAuthorize("hasAuthority('PERM_attendance:geofence_manage')")
     public ResponseEntity<ApiResponse<Page<AttendanceFraudFlagDto>>> listFraudFlags(
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size,
@@ -44,7 +44,7 @@ public class AttendanceFraudFlagController {
     }
 
     @PutMapping("/{id}/review")
-    @PreAuthorize("hasAnyAuthority('COMPANY_ADMIN','HR_MANAGER','ATTENDANCE_MANAGER')")
+    @PreAuthorize("hasAuthority('PERM_attendance:geofence_manage')")
     public ResponseEntity<ApiResponse<AttendanceFraudFlagDto>> reviewFraudFlag(
             @PathVariable UUID id,
             @Valid @RequestBody ReviewFraudFlagRequest request) {

@@ -15,5 +15,6 @@ public interface TenantInvitationRepository extends JpaRepository<TenantInvitati
     List<TenantInvitation> findByTenantIdAndStatus(UUID tenantId, String status);
     List<TenantInvitation> findByTenantId(UUID tenantId);
     boolean existsByTenantIdAndEmailAndStatus(UUID tenantId, String email, String status);
+    boolean existsByTenantIdAndEmployeeCodeAndStatus(UUID tenantId, String employeeCode, String status);
     long countByTenantId(UUID tenantId);
 }

@@ -6,6 +6,7 @@ export default function PayslipScreen() {
   const [loading, setLoading] = useState(true);
   const [payslips, setPayslips] = useState<PayslipDto[]>([]);
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
+  const [infoMessage, setInfoMessage] = useState<string | null>(null);
 
   useEffect(() => {
     void loadPayslips();
@@ -13,11 +14,17 @@ export default function PayslipScreen() {
 
   async function loadPayslips() {
     setLoading(true);
+    setInfoMessage(null);
     try {
       const list = await getMyPayslips();
       setPayslips(list);
     } catch (e) {
-      Alert.alert('Error', e instanceof Error ? e.message : 'Failed to load payslips');
+      const msg = e instanceof Error ? e.message : 'Failed to load payslips';
+      if (msg.toLowerCase().includes('no employee profile linked')) {
+        setInfoMessage('No employee profile is linked to this account. Payslips are available only for users with an employee profile.');
+      } else {
+        Alert.alert('Error', msg);
+      }
     } finally {
       setLoading(false);
     }
@@ -44,7 +51,9 @@ export default function PayslipScreen() {
         <ActivityIndicator size="large" color="#6257e8" style={{ marginTop: 32 }} />
       ) : (
         <ScrollView style={styles.list}>
-          {payslips.length === 0 ? (
+          {infoMessage ? (
+            <Text style={styles.empty}>{infoMessage}</Text>
+          ) : payslips.length === 0 ? (
             <Text style={styles.empty}>No payslips available.</Text>
           ) : (
             payslips.map(p => (

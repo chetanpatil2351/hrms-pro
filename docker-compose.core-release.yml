@@ -1,0 +1,15 @@
+# Core-only backend release overlay.
+#
+# Usage:
+#   docker compose -f docker-compose.yml -f docker-compose.core-release.yml build backend
+#   docker compose -f docker-compose.yml -f docker-compose.core-release.yml up -d backend
+#
+# The base docker-compose.yml remains the default development deployment. This
+# overlay only changes the backend image build to use the approved Maven
+# core-release profile, which excludes Recruitment Java classes and the deferred
+# migrations V33, V34, V34.1, V37 and V41.
+services:
+  backend:
+    build:
+      args:
+        MAVEN_ARGS: "-Pcore-release"

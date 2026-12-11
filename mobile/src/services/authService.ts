@@ -107,6 +107,56 @@ export function canMobilePerformance(
   return claims.permissions.includes(`PERM_performance:${resource}:${action}`);
 }
 
+export interface RegisterPayload {
+  email: string;
+  password: string;
+  firstName: string;
+  lastName: string;
+  phone?: string;
+}
+
+export interface UserProfile {
+  id: string;
+  email: string;
+  firstName: string;
+  lastName: string;
+  phone?: string;
+  active: boolean;
+}
+
+export async function forgotPassword(email: string): Promise<string> {
+  const res = await apiRequest<ApiResponse<null>>('/auth/forgot-password', {
+    method: 'POST',
+    data: { email },
+  });
+  if (!res.success) {
+    throw new Error(res.message || 'Unable to process password reset request');
+  }
+  return res.message || 'If an account with that email exists, a password reset link has been sent.';
+}
+
+export async function resetPassword(token: string, newPassword: string): Promise<string> {
+  const res = await apiRequest<ApiResponse<null>>('/auth/reset-password', {
+    method: 'POST',
+    data: { token, newPassword },
+  });
+  if (!res.success) {
+    throw new Error(res.message || 'Unable to reset password');
+  }
+  return res.message || 'Password has been reset successfully.';
+}
+
+export async function register(payload: RegisterPayload): Promise<UserProfile> {
+  const res = await apiRequest<ApiResponse<UserProfile>>('/auth/register', {
+    method: 'POST',
+    data: payload,
+  });
+  if (!res.success || !res.data) {
+    throw new Error(res.message || 'Registration failed');
+  }
+  return res.data;
+}
+
 export async function login(email: string, password: string): Promise<AuthResponse> {
   const res = await apiRequest<ApiResponse<AuthResponse>>('/auth/login', {
     method: 'POST',
@@ -151,6 +201,47 @@ export async function switchTenant(tenantId: string): Promise<AuthResponse> {
   return res.data;
 }
 
-export async function logout(): Promise<void> {
+export async function changePassword(currentPassword: string, newPassword: string): Promise<string> {
+  const res = await apiRequest<ApiResponse<void>>('/auth/change-password', {
+    method: 'POST',
+    data: { currentPassword, newPassword },
+  });
+  if (!res.success) {
+    throw new Error(res.message || 'Password change failed');
+  }
+  return res.message || 'Password changed successfully.';
+}
+
+export async function forgotPasswordByPhone(phone: string): Promise<string> {
+  const res = await apiRequest<ApiResponse<void>>('/auth/forgot-password/phone', {
+    method: 'POST',
+    data: { phone },
+  });
+  if (!res.success) {
+    throw new Error(res.message || 'Failed to request phone OTP');
+  }
+  return res.message || 'If an account with that phone number exists, a verification OTP has been sent.';
+}
+
+export async function resetPasswordByPhone(phone: string, otp: string, newPassword: string): Promise<string> {
+  const res = await apiRequest<ApiResponse<void>>('/auth/reset-password/phone', {
+    method: 'POST',
+    data: { phone, otp, newPassword },
+  });
+  if (!res.success) {
+    throw new Error(res.message || 'Failed to reset password');
+  }
+  return res.message || 'Password has been reset successfully.';
+}
+
+export async function logout(refreshToken?: string | null): Promise<void> {
+  try {
+    await apiRequest<ApiResponse<void>>('/auth/logout', {
+      method: 'POST',
+      data: refreshToken ? { refreshToken } : {},
+    });
+  } catch {
+    // Best-effort server revocation; always clear local storage
+  }
   await clearAuthStorage();
 }

@@ -1,0 +1,52 @@
+/* HRMS Pro — Stitch Design System Tokens (Deep Indigo #4F46E5, Slate Neutrals, Inter + JetBrains Mono) */
+:root {
+  --stitch-brand-indigo: #4F46E5;
+  --stitch-brand-indigo-hover: #4338CA;
+  --stitch-primary: #4F46E5;
+  --stitch-on-primary: #FFFFFF;
+  --stitch-primary-container: #EEF2FF;
+  --stitch-on-primary-container: #3730A3;
+
+  --stitch-success: #059669;
+  --stitch-success-container: #ECFDF5;
+  --stitch-on-success-container: #065F46;
+  --stitch-warning: #D97706;
+  --stitch-warning-container: #FFFBEB;
+  --stitch-on-warning-container: #92400E;
+  --stitch-error: #DC2626;
+  --stitch-error-container: #FEF2F2;
+  --stitch-on-error-container: #991B1B;
+  --stitch-info: #0284C7;
+  --stitch-info-container: #F0F9FF;
+  --stitch-on-info-container: #075985;
+
+  --stitch-bg: #F8FAFC;
+  --stitch-surface: #FFFFFF;
+  --stitch-surface-dim: #F1F5F9;
+  --stitch-on-surface: #0F172A;
+  --stitch-on-surface-variant: #475569;
+  --stitch-outline: #64748B;
+  --stitch-outline-variant: #E2E8F0;
+
+  --stitch-font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --stitch-font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  --stitch-radius-sm: 6px;
+  --stitch-radius-md: 8px;
+  --stitch-radius-lg: 12px;
+  --stitch-shadow-sm: 0 1px 2px 0 rgb(15 23 42 / 0.05);
+}
+
+.dark,
+[data-theme='dark'] {
+  --stitch-primary: #6366F1;
+  --stitch-primary-container: #312E81;
+  --stitch-on-primary-container: #E0E7FF;
+  --stitch-bg: #0F172A;
+  --stitch-surface: #1E293B;
+  --stitch-surface-dim: #0F172A;
+  --stitch-on-surface: #F8FAFC;
+  --stitch-on-surface-variant: #94A3B8;
+  --stitch-outline: #64748B;
+  --stitch-outline-variant: #334155;
+}

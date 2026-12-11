@@ -37,9 +37,12 @@ public class PayslipController {
     }
 
     @GetMapping("/employee/{employeeId}")
-    @PreAuthorize("hasAnyRole('ADMIN', 'HR_MANAGER', 'COMPANY_ADMIN', 'PAYROLL_MANAGER', 'SUPER_ADMIN') or hasAuthority('ADMIN') or hasAuthority('HR_MANAGER')")
+    @PreAuthorize("hasAnyRole('COMPANY_ADMIN', 'HR_MANAGER', 'PAYROLL_MANAGER', 'SUPER_ADMIN') or hasAuthority('PERM_payroll:read')")
     public ResponseEntity<ApiResponse<List<PayslipDto>>> getEmployeePayslips(
-            @PathVariable UUID employeeId) {
+            @PathVariable UUID employeeId,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        employeeRepository.findByIdAndTenantId(employeeId, principal.getTenantId())
+                .orElseThrow(() -> new ResourceNotFoundException("Employee not found for current tenant: " + employeeId));
         return ResponseEntity.ok(ApiResponse.success(payrollService.getEmployeePayslips(employeeId)));
     }
 
@@ -109,7 +112,8 @@ public class PayslipController {
                     || auth.equals("HR_MANAGER") || auth.equals("ROLE_HR_MANAGER")
                     || auth.equals("COMPANY_ADMIN") || auth.equals("ROLE_COMPANY_ADMIN")
                     || auth.equals("PAYROLL_MANAGER") || auth.equals("ROLE_PAYROLL_MANAGER")
-                    || auth.equals("SUPER_ADMIN") || auth.equals("ROLE_SUPER_ADMIN");
+                    || auth.equals("SUPER_ADMIN") || auth.equals("ROLE_SUPER_ADMIN")
+                    || auth.equals("PERM_payroll:read");
         });
     }
 }

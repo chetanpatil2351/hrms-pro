@@ -336,8 +336,11 @@ public class PayrollCalculationEngine {
                         tenantId, "PROFESSIONAL_TAX", null, period.getYear()));
         if (!ptList.isEmpty()) {
             StatutoryRule pt = ptList.get(0);
-            if (totalGross.compareTo(pt.getMinimumWageThreshold()) >= 0) {
-                BigDecimal ptAmt = pt.getEmployeeRate();
+            BigDecimal threshold = pt.getMinimumWageThreshold() != null
+                    ? pt.getMinimumWageThreshold()
+                    : BigDecimal.ZERO;
+            BigDecimal ptAmt = pt.getEmployeeRate();
+            if (ptAmt != null && ptAmt.compareTo(BigDecimal.ZERO) > 0 && totalGross.compareTo(threshold) >= 0) {
                 totalDeductions = totalDeductions.add(ptAmt);
                 PayrollLineItem li = PayrollLineItem.builder()
                         .componentCode("PROFESSIONAL_TAX").componentName("Professional Tax")
@@ -506,8 +509,15 @@ public class PayrollCalculationEngine {
                 LocalDate lEnd = app.getEndDate().isAfter(end) ? end : app.getEndDate();
                 if (!lStart.isAfter(lEnd)) {
                     long days = java.time.temporal.ChronoUnit.DAYS.between(lStart, lEnd) + 1;
-                    unpaid = unpaid.add(Boolean.TRUE.equals(app.getIsHalfDay())
-                            ? BigDecimal.valueOf(0.5) : BigDecimal.valueOf(days));
+                    if (Boolean.TRUE.equals(app.getIsHalfDay())) {
+                        if (days > 1) {
+                            throw new IllegalArgumentException(
+                                    "Half-day unpaid leave cannot span multiple days (" + days + " days)");
+                        }
+                        unpaid = unpaid.add(BigDecimal.valueOf(0.5));
+                    } else {
+                        unpaid = unpaid.add(BigDecimal.valueOf(days));
+                    }
                 }
             }
         }

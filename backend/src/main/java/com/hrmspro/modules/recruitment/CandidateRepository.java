@@ -21,6 +21,10 @@ public interface CandidateRepository extends JpaRepository<Candidate, UUID> {
 
     boolean existsByTenantIdAndEmailIgnoreCaseAndIdNot(UUID tenantId, String email, UUID id);
 
+    boolean existsByTenantIdAndPhone(UUID tenantId, String phone);
+
+    boolean existsByTenantIdAndPhoneAndIdNot(UUID tenantId, String phone, UUID id);
+
     long countByTenantId(UUID tenantId);
 
     @Query("""

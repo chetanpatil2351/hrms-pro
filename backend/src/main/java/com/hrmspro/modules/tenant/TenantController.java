@@ -184,6 +184,16 @@ public class TenantController {
 
     // --- Membership & Invitation Management ---
 
+    @GetMapping("/members/available-employee-codes")
+    @PreAuthorize("hasRole('COMPANY_ADMIN') or hasRole('HR_MANAGER')")
+    @Operation(summary = "Get available unassigned employee codes for the current company")
+    public ResponseEntity<ApiResponse<List<String>>> getAvailableEmployeeCodes(
+            @AuthenticationPrincipal UserPrincipal principal
+    ) {
+        List<String> codes = tenantService.getAvailableEmployeeCodes(principal.getTenantId());
+        return ResponseEntity.ok(ApiResponse.success(codes, "Available employee codes retrieved"));
+    }
+
     @PostMapping("/members/invite")
     @PreAuthorize("hasRole('COMPANY_ADMIN') or hasRole('HR_MANAGER')")
     @Operation(summary = "Invite an employee/member to the current company")
@@ -196,13 +206,23 @@ public class TenantController {
                 .body(ApiResponse.success(response, "Invitation created successfully"));
     }
 
+    @GetMapping("/invitations/preview")
+    @Operation(summary = "Preview an invitation by token (public)")
+    public ResponseEntity<ApiResponse<InvitationResponseDto>> previewInvitation(
+            @RequestParam String token
+    ) {
+        InvitationResponseDto response = tenantService.previewInvitation(token);
+        return ResponseEntity.ok(ApiResponse.success(response, "Invitation is valid"));
+    }
+
     @PostMapping("/members/accept-invitation")
     @Operation(summary = "Accept an invitation and join company")
     public ResponseEntity<ApiResponse<Void>> acceptInvitation(
             @AuthenticationPrincipal UserPrincipal principal,
             @Valid @RequestBody AcceptInvitationRequest request
     ) {
-        tenantService.acceptInvitation(principal.getUserId(), request);
+        UUID userId = principal != null ? principal.getUserId() : null;
+        tenantService.acceptInvitation(userId, request);
         return ResponseEntity.ok(ApiResponse.success(null, "Invitation accepted successfully"));
     }
 
@@ -214,7 +234,8 @@ public class TenantController {
             @PathVariable UUID membershipId,
             @RequestParam String status
     ) {
-        tenantService.updateMembershipStatus(principal.getTenantId(), membershipId, status);
+        tenantService.updateMembershipStatus(
+                principal.getTenantId(), principal.getUserId(), membershipId, status);
         return ResponseEntity.ok(ApiResponse.success(null, "Membership status updated"));
     }
 
@@ -237,7 +258,8 @@ public class TenantController {
             @PathVariable UUID membershipId,
             @Valid @RequestBody UpdateMemberRolesRequest request
     ) {
-        MemberResponseDto response = tenantService.updateMemberRoles(principal.getTenantId(), membershipId, request);
+        MemberResponseDto response = tenantService.updateMemberRoles(
+                principal.getTenantId(), principal.getUserId(), membershipId, request);
         return ResponseEntity.ok(ApiResponse.success(response, "Member roles updated successfully"));
     }
 
@@ -261,5 +283,16 @@ public class TenantController {
     ) {
         tenantService.revokeInvitation(principal.getTenantId(), id);
         return ResponseEntity.ok(ApiResponse.success(null, "Invitation revoked successfully"));
+    }
+
+    @DeleteMapping("/members/invitations/{id}/permanent")
+    @PreAuthorize("hasAuthority('PERM_member:manage') or hasRole('COMPANY_ADMIN') or hasRole('HR_MANAGER')")
+    @Operation(summary = "Permanently delete a revoked member invitation")
+    public ResponseEntity<ApiResponse<Void>> deleteRevokedInvitation(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @PathVariable UUID id
+    ) {
+        tenantService.deleteRevokedInvitation(principal.getTenantId(), id);
+        return ResponseEntity.ok(ApiResponse.success(null, "Revoked invitation deleted successfully"));
     }
 }
